@@ -185,16 +185,25 @@ assign_ucdp <- function(path, territories) {
       TRUE ~ "included"))
 }
 
-make_panel <- function(territories, population, deployment, coverage, acled, ucdp) {
+make_panel <- function(territories, population, deployment, coverage, acled, ucdp,
+                       last_acled_month = as.Date(NA_character_)) {
   acled_counts <- if (is.null(acled)) {
     tibble(territory_id = character(), month = as.Date(character()), incidents = integer(),
-           narrow_incidents = integer(), exact_incidents = integer(), battles = integer(), event_fatalities = numeric())
+           narrow_incidents = integer(), exact_incidents = integer(), coordinate_incidents = integer(),
+           battles = integer(), event_fatalities = numeric())
   } else {
-    filter(acled, decision == "included") |>
+    acled |>
+      mutate(primary = decision == "included",
+             province_coordinate = decision == "admin_coordinate_conflict" &
+               !is.na(reported_province) & reported_province == assigned_province &
+               time_precision %in% 1L & geo_precision %in% 1L & month <= last_acled_month) |>
+      filter(primary | province_coordinate) |>
       group_by(territory_id, month) |>
-      summarise(incidents = sum(targeted), narrow_incidents = sum(narrow),
-                exact_incidents = sum(targeted & geo_precision == 1L), battles = sum(battle),
-                event_fatalities = complete_sum(fatalities[targeted]), .groups = "drop")
+      summarise(incidents = sum(targeted & primary), narrow_incidents = sum(narrow & primary),
+                exact_incidents = sum(targeted & primary & geo_precision == 1L),
+                coordinate_incidents = sum(targeted & (primary | province_coordinate)),
+                battles = sum(battle & primary), event_fatalities = complete_sum(fatalities[targeted & primary]),
+                .groups = "drop")
   }
   ged_counts <- filter(ucdp, decision == "included") |>
     group_by(territory_id, month) |>
@@ -220,9 +229,11 @@ make_panel <- function(territories, population, deployment, coverage, acled, ucd
         TRUE ~ "unknown"),
       troop_strength = case_when(presence == 0L ~ 0, presence == 1L ~ troop_strength),
       map_key = coalesce(map_key, coverage_map), map_age = coalesce(map_age, coverage_age),
-      across(c(incidents, narrow_incidents, exact_incidents, battles),
-             ~ if (is.null(acled)) .x else replace_na(.x, 0L)),
-      event_fatalities = if_else(incidents %in% 0L, 0, event_fatalities),
+      acled_month_available = !is.na(last_acled_month) & month <= last_acled_month,
+      across(c(incidents, narrow_incidents, exact_incidents, coordinate_incidents, battles),
+             ~ if_else(acled_month_available, replace_na(.x, 0L), NA_integer_)),
+      event_fatalities = case_when(acled_month_available & incidents == 0L ~ 0,
+                                   acled_month_available ~ event_fatalities),
       ucdp_civilian_deaths = if_else(is.na(ucdp_incidents), 0, ucdp_civilian_deaths),
       ucdp_incidents = replace_na(ucdp_incidents, 0L),
       log_population = log(population),
@@ -233,6 +244,6 @@ make_panel <- function(territories, population, deployment, coverage, acled, ucd
   stopifnot(nrow(panel) == nrow(territories) * length(study_months),
             sum(panel$ucdp_incidents) == sum(ucdp$decision == "included"),
             all(is.na(panel$presence[panel$month > deployment_end])))
-  if (!is.null(acled)) stopifnot(sum(panel$incidents) == sum(acled$decision == "included" & acled$targeted))
+  if (!is.null(acled)) stopifnot(sum(panel$incidents, na.rm = TRUE) == sum(acled$decision == "included" & acled$targeted))
   panel
 }

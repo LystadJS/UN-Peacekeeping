@@ -32,7 +32,7 @@ This study examines the association between map-listed MONUSCO military presence
 
 ## Measurement and design
 
-The panel uses fixed OCHA administrative boundaries and WorldPop annual population estimates. The primary outcome is the number of ACLED events classified as civilian targeting. The independent UCDP GED series measures lethal one-sided violence and reported civilian deaths. Geo-PKO coverage ends in December 2024. Maps and withdrawal records were consulted for the documented subset of deployment zeros. The analysis distinguishes missing exposure, map-listed presence and supported absence of a military listing. See the [technical appendix](technical_appendix.md) and the [source manifest](results/source_manifest.csv) for definitions and provenance.
+The panel uses fixed OCHA administrative boundaries and WorldPop annual population estimates. The ACLED input status is **`r get_status("acled_input")`**. The analysis uses complete calendar months available in the snapshot. The study grid includes months beyond that cutoff with unavailable ACLED outcomes. [ACLED access and update policy](https://acleddata.com/faq-codebook-tools) The primary outcome is the number of events classified as civilian targeting by the Armed Conflict Location & Event Data Project (ACLED). The independent UCDP GED series measures lethal one-sided violence and reported civilian deaths. Geo-PKO coverage ends in December 2024. Maps and withdrawal records were consulted for the documented subset of deployment zeros. The analysis distinguishes missing exposure, map-listed presence and supported absence of a military listing. See the [technical appendix](technical_appendix.md) and the [source manifest](results/source_manifest.csv) for definitions and provenance.
 
 ```{r}
 knitr::kable(coverage, col.names = c("Deployment record", "Territory-months"))
@@ -40,13 +40,22 @@ knitr::kable(coverage, col.names = c("Deployment record", "Territory-months"))
 
 ## Deployment association
 
-The primary comparison uses changes in preceding-month listed presence within the same territory, adjusted for prior recorded conflict, calendar month, province and population. The estimate concerns recorded violence and is conditional on the fitted model and available observations.
+The primary comparison uses changes in preceding-month listed presence within the same territory, adjusted for prior recorded conflict, calendar month, province and population. The estimate concerns recorded violence and is conditional on the fitted model and available observations. The supplementary geography check also admits exact-coordinate records with agreement at the province level and conflicting territory labels.
 
 ```{r}
+#| results: asis
 if (get_status("primary_association") == "completed") {
   terms <- result("association_results")
+  primary_term <- filter(terms, specification == "primary", family == "negative binomial")
+  cat(sprintf("The estimated within-territory incidence rate ratio was **%.2f** (model-based 95%% confidence interval %.2f to %.2f). The interval includes both lower and higher expected counts.\n\n",
+              primary_term$rate_ratio, primary_term$lower_95, primary_term$upper_95))
   print(knitr::kable(select(terms, specification, family, status, rows, switching_territories,
                             rate_ratio, lower_95, upper_95), digits = 3))
+  support <- result("association_absence_support")
+  if (n_distinct(support$province) == 1L && n_distinct(format(support$month, "%Y")) == 1L) {
+    cat("\nAll observed absence rows used by the model occur in", unique(support$province),
+        "in", unique(format(support$month, "%Y")), ". The presence contrast depends on this local transition.\n")
+  }
 }
 ```
 
@@ -55,8 +64,18 @@ if (get_status("primary_association") == "completed") {
 The locked retrospective evaluation uses time-ordered fits and compares next-month count distributions with smoothed territory history and recent-count benchmarks. The archived-input status is **`r get_status("forecast_vintages")`**.
 
 ```{r}
+#| results: asis
 if (startsWith(get_status("retrospective_forecast"), "completed")) {
-  print(knitr::kable(result("forecast_outcome_history_2023_2025"), digits = 3))
+  forecast_comparison <- result("forecasts_history_common_rows")
+  if (nrow(forecast_comparison)) {
+    print(knitr::kable(forecast_comparison |>
+      select(split, model, scored, log_score, ranked_probability_score, absolute_error, covered_90), digits = 3))
+  }
+  if (file.exists(file.path(root, "forecast_history_log_score_comparison.csv"))) {
+    contrast <- result("forecast_history_log_score_comparison")
+    cat(sprintf("\nThe locked mean log score difference between the development-selected count model and benchmark was %.3f (paired 95%% block-bootstrap interval %.3f to %.3f). Negative differences favor the count model.\n\n",
+                contrast$mean_difference, contrast$lower_95, contrast$upper_95))
+  }
   cat(result("forecast_conclusion")$deployment_conclusion, "\n")
 }
 ```
@@ -93,6 +112,12 @@ knitr::kable(comparison, digits = 2,
 ```
 
 ```{r}
+#| results: asis
+if (file.exists(file.path(root, "south_kivu_acled_period_comparison.csv"))) {
+  acled_comparison <- result("south_kivu_acled_period_comparison")
+  print(knitr::kable(acled_comparison, digits = 2,
+    col.names = c("Comparison year", "Period", "Months", "ACLED incidents per month", "Reported incident fatalities per month")))
+}
 case_windows <- result("south_kivu_case_windows")
 if (nrow(case_windows)) {
   print(knitr::kable(select(case_windows, case_id, date, period, months, ucdp_incidents, ucdp_civilian_deaths),

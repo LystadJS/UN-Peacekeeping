@@ -33,7 +33,21 @@ run_handover <- function(panel, territories, acled, ucdp) {
       group_by(comparison_year, period) |>
       summarise(months = n(), across(all_of(outcomes), ~ complete_sum(.x) / n()), .groups = "drop")
   }))
-  write_result(paired, "south_kivu_period_comparison")
+  write_result(select(paired, -incidents, -event_fatalities), "south_kivu_period_comparison")
+  if (!is.null(acled)) {
+    acled_paired <- bind_rows(lapply(c(2024L, 2025L), function(post_year) {
+      eligible <- filter(province_months, year(month) == post_year, !is.na(incidents),
+                         post_year == 2025L | lubridate::month(month) >= 7L)
+      province_months |>
+        filter(lubridate::month(month) %in% lubridate::month(eligible$month),
+               year(month) %in% c(2021:2023, post_year)) |>
+        mutate(period = if_else(year(month) == post_year, "post", "season_matched_reference"),
+               comparison_year = post_year) |>
+        summarise(months = n(), across(c(incidents, event_fatalities), ~ complete_sum(.x) / n()),
+                  .by = c(comparison_year, period))
+    }))
+    write_result(acled_paired, "south_kivu_acled_period_comparison")
+  }
 
   cases <- filter(inventory, date_verified, !is.na(territory_id), milestone == "facility_transferred")
   case_counts <- inner_join(south, cases |> select(case_id, territory_id, date),

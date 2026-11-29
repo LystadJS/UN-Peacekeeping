@@ -11,6 +11,12 @@ stopifnot(!anyDuplicated(panel[c("territory_id", "month")]),
           all(is.na(panel$presence[panel$month > deployment_end])),
           all(panel$coverage_confirmed[panel$presence %in% 0L] %in% TRUE),
           all(panel$map_key[panel$presence %in% 0L] == panel$coverage_map[panel$presence %in% 0L]))
+if (any(panel$acled_month_available)) {
+  stopifnot(all(!is.na(panel$incidents[panel$acled_month_available])),
+            all(is.na(panel$incidents[!panel$acled_month_available])),
+            all(is.na(panel$battles[!panel$acled_month_available])),
+            all(is.na(panel$event_fatalities[!panel$acled_month_available])))
+}
 gap <- filter(panel, territory_id == first(territory_id), month %in% study_months[c(1, 3, 4)])
 relagged <- add_lags(gap)
 stopifnot(all(is.na(relagged$ucdp_incidents_lag[1:2])),

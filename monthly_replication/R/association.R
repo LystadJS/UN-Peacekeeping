@@ -107,19 +107,24 @@ run_association <- function(panel, territories) {
     summarise(months = n(), source_maps = n_distinct(map_lag),
               listed_months = sum(exposure == 1), distinct_exposure = n_distinct(exposure), .groups = "drop"),
     "association_support")
+  write_result(primary |> filter(exposure == 0) |>
+    count(province, month, map_lag, name = "territory_months"), "association_absence_support")
   fit <- fit_association(primary, glmmTMB::nbinom2(), TRUE)
   poisson <- fit_association(primary, poisson(), TRUE)
   primary_results <- association_result(fit, primary, "primary", "negative binomial")
   results <- bind_rows(primary_results, association_result(poisson, primary, "primary", "Poisson"))
-  alternatives <- tibble(label = c("narrow_acled", "exact_location_acled", "ucdp_one_sided",
-                                   "troop_strength", "map_age_at_most_three", "omit_lagged_conflict"),
-                         outcome = c("narrow_incidents", "exact_incidents", "ucdp_incidents",
-                                     rep("incidents", 3)),
-                         exposure = c(rep("presence_lag", 3), "troop_strength_lag", rep("presence_lag", 2)),
-                         controls = c(rep(TRUE, 5), FALSE), max_age = c(rep(Inf, 4), 3, Inf))
+  alternatives <- tibble(label = c("narrow_acled", "exact_location_acled", "province_consistent_coordinates",
+                                   "ucdp_one_sided", "troop_strength", "map_age_at_most_three",
+                                   "omit_lagged_conflict", "omit_2024_south_kivu"),
+                         outcome = c("narrow_incidents", "exact_incidents", "coordinate_incidents",
+                                     "ucdp_incidents", rep("incidents", 4)),
+                         exposure = c(rep("presence_lag", 4), "troop_strength_lag", rep("presence_lag", 3)),
+                         controls = c(rep(TRUE, 6), FALSE, TRUE), max_age = c(rep(Inf, 5), 3, Inf, Inf))
   for (index in seq_len(nrow(alternatives))) {
     row <- alternatives[index, ]
-    sample <- association_sample(panel, row$outcome, row$exposure, row$controls, row$max_age)
+    sensitivity_panel <- if (row$label == "omit_2024_south_kivu")
+      filter(panel, !(province == "South Kivu" & year == 2024L)) else panel
+    sample <- association_sample(sensitivity_panel, row$outcome, row$exposure, row$controls, row$max_age)
     if (row$label != "omit_lagged_conflict") {
       # Match exposure/outcome variants to rows that would support the primary comparison.
       sample <- semi_join(sample, primary, by = c("territory_id", "month")) |>
