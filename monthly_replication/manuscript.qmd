@@ -69,7 +69,12 @@ if (startsWith(get_status("retrospective_forecast"), "completed")) {
   forecast_comparison <- result("forecasts_history_common_rows")
   if (nrow(forecast_comparison)) {
     print(knitr::kable(forecast_comparison |>
-      select(split, model, scored, log_score, absolute_error, covered_90), digits = 3))
+      select(split, model, scored, log_score, ranked_probability_score, absolute_error, covered_90), digits = 3))
+  }
+  if (file.exists(file.path(root, "forecast_history_log_score_comparison.csv"))) {
+    contrast <- result("forecast_history_log_score_comparison")
+    cat(sprintf("\nThe locked mean log score difference between the development-selected count model and benchmark was %.3f (paired 95%% block-bootstrap interval %.3f to %.3f). Negative differences favor the count model.\n\n",
+                contrast$mean_difference, contrast$lower_95, contrast$upper_95))
   }
   cat(result("forecast_conclusion")$deployment_conclusion, "\n")
 }

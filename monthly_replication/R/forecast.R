@@ -149,6 +149,31 @@ evaluate_deployment <- function(scored) {
   }
 }
 
+compare_history_log_scores <- function(scores, locked_common) {
+  # Select one count model and one naive benchmark on matched development rows.
+  development <- scores |>
+    filter(split == "development", scope == "all", is.finite(log_score)) |>
+    group_by(month, territory_id) |>
+    filter(n_distinct(model) == 4L) |>
+    ungroup() |>
+    forecast_summary(model) |>
+    arrange(log_score, model)
+  candidates <- development$model[grepl("_history_all$", development$model)]
+  benchmarks <- development$model[development$model %in% c("territory_history", "recent_count")]
+  if (!length(candidates) || !length(benchmarks) || !nrow(locked_common)) return(invisible(NULL))
+  selected <- candidates[1]
+  benchmark <- benchmarks[1]
+  paired <- locked_common |>
+    filter(model %in% c(selected, benchmark)) |>
+    select(territory_id, month, model, log_score) |>
+    pivot_wider(names_from = model, values_from = log_score) |>
+    mutate(difference = .data[[selected]] - .data[[benchmark]])
+  interval <- score_interval(paired)
+  write_result(tibble(model = selected, comparator = benchmark, rows = nrow(paired),
+    months = n_distinct(paired$month), mean_difference = mean(paired$difference),
+    lower_95 = interval[["lower"]], upper_95 = interval[["upper"]]), "forecast_history_log_score_comparison")
+}
+
 run_forecasts <- function(panel) {
   if (all(is.na(panel$incidents))) return("blocked: ACLED export and receipt required")
   origins <- sort(unique(panel$month[!is.na(panel$incidents) & panel$month >= as.Date("2018-01-01")]))
@@ -169,6 +194,7 @@ run_forecasts <- function(panel) {
     filter(n_distinct(model) == 4L) |>
     ungroup()
   write_result(forecast_summary(outcome_comparison, split, model), "forecasts_history_common_rows")
+  compare_history_log_scores(scores, outcome_comparison)
   write_result(tibble(deployment_conclusion = evaluate_deployment(scores)), "forecast_conclusion")
   "completed: retrospective revised data; see forecast conclusion for deployment comparison"
 }
