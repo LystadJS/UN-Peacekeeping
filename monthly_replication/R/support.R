@@ -74,7 +74,7 @@ add_lags <- function(panel) {
     mutate(
       adjacent = lag(month) == month %m-% months(1),
       across(c(incidents, battles, presence, troop_strength, map_age,
-               ucdp_incidents, narrow_incidents, exact_incidents),
+               ucdp_incidents, narrow_incidents, exact_incidents, coordinate_incidents),
              ~ if_else(adjacent %in% TRUE, lag(.x), NA), .names = "{.col}_lag"),
       map_lag = if_else(adjacent %in% TRUE, lag(map_key), NA_character_)
     ) |>

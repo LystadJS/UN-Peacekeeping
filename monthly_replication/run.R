@@ -71,6 +71,7 @@ write_result(deployment$listings, "deployment_listings")
 write_result(deployment$schedule, "deployment_map_schedule")
 coverage <- read_coverage("config/deployment_coverage.csv", deployment, territories$territory_id)
 acled <- NULL
+last_acled_month <- as.Date(NA_character_)
 if (file.exists(acled_path) && file.exists(acled_receipt)) {
   receipt <- read_csv_local(acled_receipt, col_types = cols(.default = col_character()))
   require_columns(receipt, c("exported_at", "country", "start_date", "end_date", "event_types"), "ACLED receipt")
@@ -82,13 +83,31 @@ if (file.exists(acled_path) && file.exists(acled_receipt)) {
     stop("ACLED receipt must identify a dated all-event DRC export covering the entire study period.")
   }
   acled <- assign_acled(acled_path, territories)
+  # Requested dates can extend beyond availability under a delayed license.
+  # Without a documented availability limit, use the latest observed event as
+  # a conservative lower bound and only admit complete calendar months.
+  last_event <- max(acled$date)
+  available_through <- if ("available_through" %in% names(receipt) &&
+      !is.na(receipt$available_through)) as.Date(receipt$available_through) else last_event
+  if (is.na(available_through) || available_through < last_event ||
+      available_through > min(as.Date(receipt$exported_at), as.Date(receipt$end_date))) {
+    stop("Invalid ACLED availability limit in export receipt.")
+  }
+  last_acled_month <- floor_date(available_through + 1, "month") %m-% months(1)
+  acled <- mutate(acled, decision = if_else(decision == "included" & month > last_acled_month,
+    "outside_complete_acled_months", decision))
+  write_result(tibble(exported_at = as.Date(receipt$exported_at), requested_end = as.Date(receipt$end_date),
+    last_event, available_through, last_complete_month = last_acled_month, export_rows = nrow(acled)), "acled_snapshot_coverage")
   write_result(count(acled, decision, name = "events"), "acled_event_flow")
   write_result(acled, "acled_crosswalk")
+  write_result(filter(acled, decision == "admin_coordinate_conflict") |>
+    count(reported_province, reported_territory, assigned_province, assigned_territory, sort = TRUE),
+    "acled_geography_conflicts")
 }
 ucdp <- assign_ucdp(ucdp_path, territories)
 write_result(count(ucdp, decision, name = "events"), "ucdp_event_flow")
 write_result(ucdp, "ucdp_crosswalk")
-panel <- make_panel(territories, population, deployment, coverage, acled, ucdp)
+panel <- make_panel(territories, population, deployment, coverage, acled, ucdp, last_acled_month)
 write_result(panel, "territory_month_panel")
 write_result(count(panel, province, year, deployment_status, name = "territory_months"), "deployment_coverage_flow")
 write_result(filter(panel, month <= deployment_end, deployment_status == "unknown") |>
@@ -99,7 +118,7 @@ write_result(filter(panel, month <= deployment_end, deployment_status == "unknow
 run_handover(panel, territories, acled, ucdp)
 status <- tibble(stage = c("panel", "acled_input", "population", "deployment_zeros", "handover_descriptive",
                            "handover_causal", "forecast_vintages"),
-                 status = c("built", if (is.null(acled)) "blocked: authorized export and receipt required" else "available",
+                 status = c("built", if (is.null(acled)) "blocked: authorized export and receipt required" else paste("complete months through", format(last_acled_month, "%Y-%m")),
                             if (anyNA(panel$population)) "incomplete" else "available",
                             if (any(panel$presence %in% 0L)) "reviewed rows available" else "blocked: no verified absence rows",
                             if (is.null(acled)) "UCDP only" else "ACLED and UCDP",

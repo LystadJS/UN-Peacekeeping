@@ -151,7 +151,7 @@ evaluate_deployment <- function(scored) {
 
 run_forecasts <- function(panel) {
   if (all(is.na(panel$incidents))) return("blocked: ACLED export and receipt required")
-  origins <- study_months[study_months >= as.Date("2018-01-01")]
+  origins <- sort(unique(panel$month[!is.na(panel$incidents) & panel$month >= as.Date("2018-01-01")]))
   predictions <- bind_rows(lapply(seq_along(origins), function(index) forecast_origin(panel, origins[index])))
   if (!nrow(predictions)) return("blocked: no forecasts")
   scores <- score_forecasts(predictions) |>
