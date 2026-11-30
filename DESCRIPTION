@@ -1,0 +1,20 @@
+Package: southKivuHandover
+Title: Recorded Violence and the MONUSCO Handover in South Kivu
+Version: 1.0.0
+Description: Rebuilds a descriptive study and technical appendix for the 2024 handover.
+License: See repository terms
+Encoding: UTF-8
+Imports:
+    digest,
+    dplyr,
+    ggplot2,
+    knitr,
+    lubridate,
+    readr,
+    rmarkdown,
+    scales,
+    sf,
+    stringi,
+    tidyr
+Suggests:
+    renv

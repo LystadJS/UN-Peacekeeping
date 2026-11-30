@@ -1,0 +1,124 @@
+---
+title: "Technical appendix"
+subtitle: "The 2024 MONUSCO handover in South Kivu"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    theme: default
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+This appendix accompanies the [manuscript](manuscript.html). It records source decisions, comparison windows, and reproducibility checks.
+
+```{r}
+library(dplyr)
+library(readr)
+result_dir <- Sys.getenv("SOUTH_KIVU_RESULTS", "results")
+result <- function(name) read_csv(file.path(result_dir, paste0(name, ".csv")), show_col_types = FALSE)
+evidence <- function(name) read_csv(file.path("evidence", paste0(name, ".csv")), show_col_types = FALSE)
+link <- function(text, url) ifelse(is.na(url), text, paste0("[", text, "](", url, ")"))
+coverage <- result("acled_snapshot_coverage")
+case_months <- result("south_kivu_case_months")
+register <- result("handover_register")
+```
+
+## Frozen data and geographic assignment
+
+The observation grid consists of OCHA ADM2 territories in South Kivu and calendar months from January 2021 through December 2025. The assignment step uses the same three-province OCHA layer as the earlier monthly study, so potentially overlapping polygons are considered before restriction to South Kivu. Dates and geographies identify eligibility for each source separately. A shared date and territory do not imply identity across ACLED and UCDP events.
+
+```{r}
+result("source_manifest") |>
+  transmute(Source = link(source_id, source_url), Version = version, File = file_name,
+            Bytes = format(bytes, scientific = FALSE, big.mark = ",")) |>
+  knitr::kable(escape = FALSE, caption = "Frozen rebuild inputs. File checksums are in the generated source manifest.")
+```
+
+| Source field | Object and meaning | Dimensions | Status | Conditioning |
+|---|---|---|---|---|
+| ACLED `civilian_targeting` | Provider’s civilian-targeting designation | One categorical field per event | Observed source coding | In the pinned ACLED export |
+| ACLED `geo_precision` and `time_precision` | Provider’s location and date precision codes | One ordinal field each per event | Observed source coding | In the pinned ACLED export |
+| ACLED `fatalities` | Reported deaths associated with an event | One count per event | Observed source coding | ACLED’s event definition and reporting |
+| UCDP `type_of_violence` | Provider’s violence category | One categorical field per event | Observed source coding | In GED 26.1 |
+| UCDP `date_start`, `date_end`, and `where_prec` | Provider’s date interval and location precision | Two dates and one ordinal field per event | Observed source coding | In GED 26.1 |
+| UCDP `deaths_civilians` | Reported civilian deaths | One count per event | Observed source coding | UCDP’s event definition and reporting |
+| OCHA `adm2_pcode` | Unique territory identifier | One identifier per territory | Fixed for this rebuild | OCHA 2019 boundary release |
+
+ACLED events must be in the civilian-targeting category. The primary geographic filter requires a unique coordinate match and compatible province and territory labels where those labels are supplied. Eligible geographic precision is provider code 1 or 2, and exact-day precision is code 1. GED uses provider code 3 for one-sided violence, geographic precision 1 or 2, and a reported event interval contained within a single calendar month. The two fatalities fields count different populations. [ACLED codebook](https://acleddata.com/methodology/acled-codebook) · [UCDP codebooks](https://ucdp.uu.se/downloads/)
+
+In the pinned November 29, 2026 export the latest event date is November 29, 2025, consistent with the rolling Research-tier delay. The last complete month is **October 2025**. November and December remain unavailable for ACLED. GED covers those months. Within available months, a zero indicates that the frozen source contains zero eligible records for that territory and month. Missing fatality values for included events propagate to the aggregate. [ACLED data access and delay](https://acleddata.com/faq-codebook-tools)
+
+```{r}
+result("event_flow") |>
+  arrange(system, decision) |>
+  mutate(decision = gsub("_", " ", decision)) |>
+  knitr::kable(col.names = c("Source", "First applicable eligibility decision", "Records"),
+               caption = "Outcome record flow by source. UCDP begins with DRC one-sided violence records.")
+```
+
+## Comparison windows and reconciliation
+
+The provincial July–December 2024 comparison uses those calendar months in each of 2021–2023 as the reference. The 2025 comparison aligns January–October across sources. Full-year 2025 GED results use January–December from the same reference years. A monthly mean divides the sum of eligible recorded outcomes in each window by the number of months in that window.
+
+```{r}
+result("south_kivu_period_comparison") |>
+  transmute(Comparison = if_else(comparison_year == 2024, "Jul–Dec 2024", "Jan–Dec 2025"),
+            Period = if_else(period == "post", "Post", "Matched months in 2021–2023"),
+            Months = months,
+            `UCDP events per month` = ucdp_incidents,
+            `Civilian deaths per month` = ucdp_civilian_deaths) |>
+  knitr::kable(digits = 2, caption = "Source-specific UCDP comparison using all available 2025 months.")
+```
+
+Each facility case contributes six full months on each side of its reference milestone. The date sits in an excluded month. The output geography is the containing ADM2 territory. Territory windows may overlap in calendar time during the provincial transition. The rebuild checks the observed dates, window boundaries, all case counts, and all source-specific and aligned comparisons against the frozen source totals.
+
+```{r}
+case_months |>
+  summarise(first_month = min(month), last_month = max(month), months = n(),
+            .by = c(case_id, territory_id, date, period)) |>
+  left_join(select(register, case_id, site), by = "case_id", relationship = "many-to-one") |>
+  arrange(date, desc(period)) |>
+  transmute(Facility = site, Territory = territory_id, Milestone = date, Period = period,
+            First = format(first_month, "%b %Y"), Last = format(last_month, "%b %Y"), Months = months) |>
+  knitr::kable(caption = "Exact facility-case windows.")
+```
+
+## Documentary evidence and reporting gaps
+
+The documentary register distinguishes formal decisions, dated transfers, dates reported after the fact, facility custody, operational activity, and monitoring coverage. Publication dates can differ from occurrence dates. For Rutemba, a June 25 release describes an ongoing transfer, local reporting dates a ceremony to June 27, and the September UN report confirms completion. The date of functional transfer remains uncertain. For Mikenge, a field report describes a July departure after the official June 30 withdrawal milestone. The September UN report records earlier operations cessation and delayed transfer. These distinctions preserve both the institutional timeline and local observations. [Rutemba field reporting](https://radiolacolombe.net/4754-2/) · [September Secretary-General report](https://digitallibrary.un.org/record/4062332/files/S_2024_689-EN.pdf) · [Conflict Sensitivity Hub field note](https://cs-hub.org/app/uploads/2024/09/Rapport-synthese-sur-les-effets-du-retrait-de-la-Mission-de-lOrganisation-des-Nations-Unies-pour-la-Stabilisation-au-Congo-22MONUSCO22-Periode-couverte-Mai-juin-2024.pdf)
+
+The Protection Cluster’s first-half and July 2024 tables identify Fizi, Kalehe, and Uvira. The November table also identifies Shabunda, Mwenga, and Walungu. A territory’s omission from a table leaves its monitoring status uncertain. Source mentions counted in the event data describe the composition of observed reports and can include several mentions per event. They provide no denominator for event detection. [First-half report](https://globalprotectioncluster.org/sites/default/files/2024-08/points_saillants_situation_de_protection_en_rd_congo_apercu_semestriel_janvier-juin_2024.pdf) · [July report](https://globalprotectioncluster.org/sites/default/files/2024-08/points_saillants_situation_de_protection_en_rd_congo_juillet_2024_1.pdf) · [November report](https://globalprotectioncluster.org/sites/default/files/2025-01/points_saillants_situation_de_protection_en_rd_congo_novembre_2024.pdf)
+
+```{r}
+evidence("public_records") |>
+  transmute(Scope = scope, Record = link(paste(publisher, locator, sep = " · "), url),
+            Evidence = what_it_establishes, Unresolved = unresolved) |>
+  knitr::kable(escape = FALSE, caption = "Public records used to assess protection and observation.")
+```
+
+The September 2023 Protection Cluster report attributes a recorded decline in part to a technical problem in UNHCR’s collection system. The 2024 annual report describes plans to extend a published partner coverage dashboard to South Kivu. The public UNHCR system reports province-level aggregates and restricts detailed field assignments and exports by profile. The available public record supplies examples of changing observation and leaves territory-by-month coverage incomplete. [September 2023 report, page 8](https://globalprotectioncluster.org/sites/default/files/2023-11/points_saillants_situation_de_protection_sept_2023.pdf) · [2024 annual report](https://globalprotectioncluster.org/sites/default/files/2025-03/rapport_annuel_du_cluster_protection_rd_congo_annee_2024.pdf) · [UNHCR alert and response system](https://sar-drc.unhcr.org/)
+
+```{r}
+register |>
+  arrange(date) |>
+  transmute(Date = date, Location = site, Milestone = gsub("_", " ", milestone),
+            Timing = if_else(date_verified, "Exact for this entry", "Period marker, reported by, or disputed"),
+            Record = link(evidence, source_url)) |>
+  knitr::kable(escape = FALSE, caption = "Documentary chronology. Timing applies to the named milestone, which may be a ceremony or an assessment.")
+```
+
+## Search and reproducibility record
+
+The public-record search covered UN and government transition documents, local reporting and field interviews, and humanitarian monitoring releases. The search log records each route and documents unavailable evidence. The key missing records are systematic patrol and response logs, territory-month monitoring coverage, and evidence for a comparable geography.
+
+```{r}
+evidence("search_log") |>
+  transmute(Track = track, Sources = sources_checked, Search = search_terms,
+            Finding = usable_evidence, Gap = unresolved) |>
+  knitr::kable(caption = "Public-record search log.")
+```
+
+Run `Rscript run.R` with the pinned authorized inputs to prepare the source manifest, produce the tables, run the reconciliation checks, and render both reports. The generated `session_info.txt` records the runtime and `source_manifest.csv` records the input checksums. The [manuscript](manuscript.html) presents the substantive interpretation.

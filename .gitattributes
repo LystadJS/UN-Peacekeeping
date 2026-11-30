@@ -1,4 +1,8 @@
-# Preserve generated artifact bytes and avoid text line-ending transformations.
-*.pdf binary
-*.pptx binary
-*.png binary
+* text=auto
+*.R text eol=lf
+*.qmd text eol=lf
+*.csv text eol=lf
+*.md text eol=lf
+
+# Preserve the original bytes of historical files in every checkout.
+archive/legacy/** -text !eol
