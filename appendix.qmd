@@ -105,7 +105,7 @@ The September 2023 Protection Cluster report attributes a recorded decline in pa
 register |>
   arrange(date) |>
   transmute(Date = date, Location = site, Milestone = gsub("_", " ", milestone),
-            Timing = if_else(date_verified, "Exact for this entry", "Reported by or disputed"),
+            Timing = if_else(date_verified, "Exact for this entry", "Period marker, reported by, or disputed"),
             Record = link(evidence, source_url)) |>
   knitr::kable(escape = FALSE, caption = "Documentary chronology. Timing applies to the named milestone, which may be a ceremony or an assessment.")
 ```

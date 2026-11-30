@@ -43,7 +43,7 @@ South Kivu’s 2024 withdrawal transferred facilities and responsibilities on di
 
 ## One provincial transition
 
-The UN Security Council authorized a phased withdrawal in December 2023. Operations ceased on **April 30, 2024**, while personnel remained temporarily to secure UN staff and assets. MONUSCO closed its Bukavu office on June 25 and officially completed the provincial withdrawal on **June 30**. Site departures, equipment movements, and facility transfers followed their own schedules. The provincial roadmap was signed on June 22, and implementation began on July 1 alongside a UN support plan. A residual civilian team helped support the transition. [Security Council resolution 2717](https://monusco.unmissions.org/sites/default/files/res_2717_2023_n2341267_en_0.pdf) · [April cessation announcement](https://monusco.unmissions.org/en/press-releases/cp-cessation-des-operations-de-la-monusco-dans-la-province-du-sud-kivu) · [September Secretary-General report, paragraphs 61–66](https://digitallibrary.un.org/record/4062332/files/S_2024_689-EN.pdf)
+The UN Security Council authorized a phased withdrawal in December 2023. Operations ceased on **April 30, 2024**, while personnel remained temporarily to secure UN staff and assets. MONUSCO held its Bukavu office closing ceremony on June 25 and officially completed the provincial withdrawal on **June 30**. Site departures, equipment movements, and facility transfers followed their own schedules. The provincial roadmap was signed on June 22, and implementation began on July 1 alongside a UN support plan. A residual civilian team helped support the transition. [Security Council resolution 2717](https://monusco.unmissions.org/sites/default/files/res_2717_2023_n2341267_en_0.pdf) · [April cessation announcement](https://monusco.unmissions.org/en/press-releases/cp-cessation-des-operations-de-la-monusco-dans-la-province-du-sud-kivu) · [September Secretary-General report, paragraphs 61–66](https://digitallibrary.un.org/record/4062332/files/S_2024_689-EN.pdf)
 
 ```{r}
 milestones |>
@@ -99,7 +99,7 @@ monthly |>
 
 ### Province-wide comparisons
 
-The table aligns calendar months across both datasets. July–December 2024 follows completion of the withdrawal. January–October 2025 is the part of 2025 covered by complete ACLED months. Every reference row uses the same calendar months in 2021–2023. UCDP’s full-year 2025 comparison appears in the appendix.
+The table aligns calendar months across both datasets. July–December 2024 follows completion of the withdrawal. January–October 2025 is the part of 2025 covered by complete ACLED months. Every reference row uses the same calendar months in 2021–2023. The monthly ACLED incident series was already declining before 2024, and the seasonal comparison retains that earlier trend. UCDP’s full-year 2025 comparison appears in the appendix.
 
 ```{r}
 comparison |>
