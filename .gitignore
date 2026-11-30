@@ -1,21 +1,16 @@
-.Rhistory
-.RData
-.Ruserdata
-.Rproj.user/
+/inputs/
+/results/
+/renv/library/
+/renv/staging/
+/.local_library/
+/.packages/
+/.Rproj.user/
+/.Rhistory
+/.RData
+/_freeze/
 .Renviron
 .env
 .env.*
-!.env.example
-renv/library/
-renv/staging/
-.local_library/
-data/raw/*
-data/interim/*
-data/processed/*
-outputs/*
-!outputs/.gitkeep
-*.zip
-*.tar.gz
 
-# Temporary embedded chart workbooks from presentation validation
-.chart-data-*/
+/.quarto/
+**/*.quarto_ipynb
