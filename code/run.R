@@ -80,11 +80,12 @@ for (command in model_commands) {
 source("code/plot_monthly_outcomes.R")
 figure_path <- plot_monthly_outcomes(clean_dir, figure_dir)
 comparison_figure_path <- plot_province_comparison(clean_dir, figure_dir)
+multilevel_figure_path <- plot_multilevel_changes(intermediate_dir, figure_dir)
 source("code/plot_locality_deployment.R")
 locality_figure_path <- plot_locality_deployment(documentary_dir, intermediate_dir, clean_dir, figure_dir)
 source("code/render_reports.R")
 render_reports(manuscript_dir, figure_path, locality_figure_path, comparison_figure_path,
                documentary_dir, intermediate_dir, clean_dir,
-               multilevel_figure_path = file.path(figure_dir, "south_kivu_multilevel_changes.png"))
+               multilevel_figure_path = multilevel_figure_path)
 message("Both reports are available in ", normalizePath(manuscript_dir))
 

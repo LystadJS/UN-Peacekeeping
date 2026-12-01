@@ -67,3 +67,50 @@ plot_province_comparison <- function(clean_dir, figure_dir) {
   ggplot2::ggsave(figure_path, plot = outcome_plot, width = 12, height = 6.5, dpi = 300, bg = "white")
   figure_path
 }
+plot_multilevel_changes <- function(intermediate_dir, figure_dir) {
+  area_order <- c("Uvira", "Fizi", "Bukavu", "Kabare", "Kalehe",
+                  "Walungu", "Shabunda", "Mwenga", "Idjwi")
+  source_order <- c("All eligible incidents", "Exclude Tracker-only")
+  period_order <- c("July-December 2024", "January-October 2025")
+  background <- "#FCFAF7"
+  data <- read_csv(file.path(intermediate_dir, "south_kivu_multilevel_changes.csv"),
+                   show_col_types = FALSE) |>
+    filter(area_phase_prior_sd == 0.8, area %in% area_order, period %in% period_order) |>
+    mutate(source_series = factor(source_series, levels = source_order),
+           period = factor(period, levels = period_order),
+           position = match(area, rev(area_order)))
+  stopifnot(nrow(data) == 36L, !anyNA(data[c("source_series", "period", "position")]),
+            !anyDuplicated(data[c("source_series", "period", "area")]))
+
+  figure <- ggplot2::ggplot(data) +
+    ggplot2::geom_vline(xintercept = 0, colour = "#73676A", linewidth = .4) +
+    ggplot2::geom_segment(ggplot2::aes(x = interval_low_90, xend = interval_high_90,
+                                       y = position + .13, yend = position + .13,
+                                       colour = source_series), linewidth = .75) +
+    ggplot2::geom_point(ggplot2::aes(median_change_per_month, position + .13,
+                                    colour = source_series), size = 2) +
+    ggplot2::geom_point(ggplot2::aes(observed_change_per_month, position - .15),
+                        shape = 21, fill = background, colour = "#4A4043", size = 2) +
+    ggplot2::facet_grid(ggplot2::vars(source_series), ggplot2::vars(period)) +
+    ggplot2::scale_y_continuous(breaks = seq_along(area_order), labels = rev(area_order),
+                                expand = ggplot2::expansion(add = .5)) +
+    ggplot2::scale_colour_manual(values = setNames(c("#722E39", "#17686A"), source_order),
+                                 guide = "none") +
+    ggplot2::labs(x = "Change in incidents per month", y = NULL,
+                  caption = paste("Open circles show recorded changes.",
+                                  "Filled circles and bars show fitted medians and 90% model intervals.")) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(panel.grid.minor = ggplot2::element_blank(),
+                   panel.grid.major.y = ggplot2::element_blank(),
+                   panel.grid.major.x = ggplot2::element_line(colour = "#E2DAD9"),
+                   panel.spacing = grid::unit(1, "lines"),
+                   plot.background = ggplot2::element_rect(fill = background, colour = NA),
+                   strip.text = ggplot2::element_text(face = "bold"),
+                   plot.caption.position = "plot",
+                   plot.caption = ggplot2::element_text(hjust = 0))
+
+  path <- file.path(figure_dir, "south_kivu_multilevel_changes.png")
+  ggplot2::ggsave(path, figure, width = 11.6, height = 7.7, dpi = 200, bg = background)
+  path
+}
+

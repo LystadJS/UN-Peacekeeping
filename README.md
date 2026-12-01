@@ -8,7 +8,7 @@ This project for Marc Scott’s **Multilevel Models: Nested & Longitudinal Data*
 
 ## Rebuild
 
-Install R 4.5.3, Quarto, and Python 3 with NumPy, SciPy, and Matplotlib. Run `renv::restore()` from the project root to install the packages in `renv.lock`, including `lme4` and `sf`. The optional surge script also uses Shapely.
+Install R 4.5.3, Quarto, and Python 3 with NumPy and SciPy. Run `renv::restore()` from the project root to install the packages in `renv.lock`, including `lme4` and `sf`. The optional surge script also uses Matplotlib and Shapely.
 
 Stage the following in `inputs/` or `data/raw/`. If `inputs/` exists, the build uses it by default. Set `SOUTH_KIVU_INPUTS` to select a different directory.
 

@@ -7,14 +7,9 @@ import re
 from datetime import date
 from pathlib import Path
 
-import matplotlib
 import numpy as np
 from scipy.optimize import minimize
 from scipy.special import digamma, gammaln
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PANEL = ROOT / "data/intermediate/south_kivu_territory_month.csv"
@@ -22,10 +17,9 @@ ACLED = Path(os.environ.get("SOUTH_KIVU_INPUTS", ROOT / "data/raw")) / "acled.cs
 RESULTS = ROOT / "data/intermediate/south_kivu_multilevel_changes.csv"
 FEBRUARY_RESULTS = ROOT / "data/intermediate/south_kivu_multilevel_february_changes.csv"
 EPISODE_RESULTS = ROOT / "data/intermediate/south_kivu_multilevel_bukavu_episode_changes.csv"
-FIGURE = ROOT / "figures/south_kivu_multilevel_changes.png"
 PHASES = (
-    "2021", "2022", "January–November 2023", "December 2023",
-    "January–June 2024", "July–December 2024", "January–October 2025",
+    "2021", "2022", "January-November 2023", "December 2023",
+    "January-June 2024", "July-December 2024", "January-October 2025",
 )
 WINDOWS = PHASES[4:]
 SPLIT_2025_PHASES = ("January 2025", "February 2025", "March-October 2025")
@@ -189,48 +183,6 @@ def diagnostics(areas, observed, mode, fitted, draws, means, rng):
     }
 
 
-def plot(rows):
-    picked = [r for r in rows if r["area_phase_prior_sd"] == 0.8 and r["area"] != "South Kivu"]
-    order = ["Uvira", "Fizi", "Bukavu", "Kabare", "Kalehe", "Walungu", "Shabunda", "Mwenga", "Idjwi"]
-    figure, grid = plt.subplots(2, 2, figsize=(11.6, 7.7), sharex=True, sharey=True)
-    figure.patch.set_facecolor("#FCFAF7")
-    figure.subplots_adjust(left=0.13, right=0.96, bottom=0.14, top=0.81, wspace=0.18, hspace=0.27)
-    for i, (source, color) in enumerate(zip(SOURCES, ("#722E39", "#17686A"))):
-        for j, period in enumerate(WINDOWS[1:]):
-            ax = grid[i, j]
-            values = {r["area"]: r for r in picked if r["source_series"] == source and r["period"] == period}
-            result = [values[a] for a in order]
-            y = np.arange(len(order))
-            low, center, high = ([r[column] for r in result] for column in
-                                 ("interval_low_90", "median_change_per_month", "interval_high_90"))
-            ax.set_facecolor("none")
-            ax.set_axisbelow(True)
-            ax.grid(axis="x", color="#E2DAD9", linewidth=0.8)
-            ax.axvline(0, color="#73676A", linewidth=0.9)
-            ax.hlines(y + 0.12, low, high, color=color, linewidth=2.2, zorder=2)
-            ax.scatter(center, y + 0.12, s=28, color=color, zorder=3)
-            ax.scatter([r["observed_change_per_month"] for r in result], y - 0.15,
-                       s=27, edgecolor="#4A4043", facecolor="#FCFAF7", linewidth=0.9, zorder=3)
-            ax.set_yticks(y, order)
-            ax.tick_params(axis="both", length=0, labelsize=9)
-            for spine in ax.spines.values():
-                spine.set_visible(False)
-            if i == 0:
-                ax.set_title(period, fontsize=11, fontweight="bold", pad=12)
-            if j == 0:
-                ax.text(0, 1.03, source, transform=ax.transAxes, fontsize=9, color=color, va="bottom")
-    grid[0, 0].set_ylim(len(order) - 0.45, -0.55)
-    figure.text(0.055, 0.94, "Local changes in recorded civilian-targeted violence", fontsize=19,
-                color="#261F23", fontweight="bold")
-    figure.text(0.055, 0.893, "South Kivu areas compared with the same calendar months in 2021–2023",
-                fontsize=10, color="#554E53")
-    figure.text(0.55, 0.083, "Change in incidents per month", ha="center", fontsize=10)
-    figure.text(0.055, 0.035, "Open circles show recorded changes. Filled circles and bars show fitted median changes and 90% model intervals.",
-                fontsize=9, color="#554E53")
-    figure.savefig(FIGURE, dpi=200, facecolor=figure.get_facecolor())
-    plt.close(figure)
-
-
 def main(split_february=False, collapse_march=False):
     split_february = split_february or collapse_march
     areas, months, years, phases, counts = read_panel(split_february)
@@ -262,8 +214,6 @@ def main(split_february=False, collapse_march=False):
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    if not split_february:
-        plot(rows)
 
 
 if __name__ == "__main__":

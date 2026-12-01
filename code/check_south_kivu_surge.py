@@ -9,12 +9,16 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+import matplotlib
 import numpy as np
 from matplotlib.dates import DateFormatter, MonthLocator, date2num
 from scipy.interpolate import PchipInterpolator
 from shapely.geometry import Point, shape
 
 import fit_south_kivu_multilevel as model
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 ROOT = model.ROOT
 DATA = ROOT / "data"
@@ -131,7 +135,6 @@ def write_csv(path, rows):
 
 
 def violence_figure(clashes):
-    plt = model.plt
     with (DATA / "clean/south_kivu_acled_ucdp_territory_month.csv").open(encoding="utf-8-sig") as source:
         rows = list(csv.DictReader(source))
     dates = sorted({date.fromisoformat(r["month"]) for r in rows})
@@ -191,7 +194,6 @@ def violence_figure(clashes):
 
 
 def sensitivity_figure(rows):
-    plt = model.plt
     fig, axes = plt.subplots(1, 2, figsize=(12.1, 5.7), sharey=True, facecolor=PAPER)
     fig.subplots_adjust(left=.31, right=.965, top=.73, bottom=.25, wspace=.22)
     specs = (BASE, BATTLE, RECENT)
