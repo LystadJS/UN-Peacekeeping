@@ -1,0 +1,424 @@
+---
+title: "Technical appendix"
+subtitle: "The 2024 MONUSCO handover in South Kivu"
+format:
+  html:
+    embed-resources: true
+    html-math-method: mathml
+    toc: true
+    theme: default
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+This appendix accompanies the [manuscript](manuscript.html). It records source decisions, comparison windows, and reproducibility checks.
+
+```{r}
+library(dplyr)
+library(readr)
+clean_dir <- Sys.getenv("SOUTH_KIVU_CLEAN", "../data/clean")
+intermediate_dir <- Sys.getenv("SOUTH_KIVU_INTERMEDIATE", "../data/intermediate")
+documentary_dir <- Sys.getenv("SOUTH_KIVU_DOCUMENTARY", "../data/raw/documentary")
+result <- function(name, directory = clean_dir) read_csv(file.path(directory, paste0(name, ".csv")), show_col_types = FALSE)
+evidence <- function(name) read_csv(file.path(documentary_dir, paste0(name, ".csv")), show_col_types = FALSE)
+link <- function(text, url) ifelse(is.na(url), text, paste0("[", text, "](", url, ")"))
+case_months <- result("south_kivu_case_months", intermediate_dir)
+register <- result("handover_register")
+```
+
+## Frozen data and geographic assignment
+
+The observation grid consists of OCHA ADM2 territories in South Kivu, North Kivu and Ituri and calendar months from January 2021 through December 2025. The provinces share precision filters and the ACLED calendar cutoff. Only South Kivu contributes the four facility case windows.
+
+```{r}
+result("source_manifest", intermediate_dir) |>
+  transmute(Source = link(source_id, source_url), Version = version, File = file_name,
+            Bytes = format(bytes, scientific = FALSE, big.mark = ",")) |>
+  knitr::kable(escape = FALSE, caption = "Frozen rebuild inputs. File checksums are in the generated source manifest.")
+```
+
+| Source field | Object and meaning | Dimensions | Status | Conditioning |
+|---|---|---|---|---|
+| ACLED `civilian_targeting` | Provider’s civilian-targeting designation | One categorical field per event | Observed source coding | In the pinned ACLED export |
+| ACLED `geo_precision` and `time_precision` | Provider’s location and date precision codes | One ordinal field each per event | Observed source coding | In the pinned ACLED export |
+| ACLED `fatalities` | Reported deaths associated with an event | One count per event | Observed source coding | ACLED’s event definition and reporting |
+| ACLED `source` | List of reporting sources attached to an event | One text field per event | Observed source coding | In the pinned ACLED export |
+| OCHA `adm2_pcode` | Unique territory identifier | One identifier per territory | Fixed for this rebuild | OCHA 2019 boundary release |
+
+ACLED events must be in the civilian-targeting category. The primary geographic filter requires a unique coordinate match and compatible province and territory labels where those labels are supplied. Eligible geographic precision is provider code 1 or 2, and exact-day precision is code 1. [ACLED codebook](https://acleddata.com/methodology/acled-codebook)
+
+OCHA labels Beni territory as Oicha (CD6107) and identifies Beni city separately (CD6109). For the North Kivu provincial aggregate, the build also accepts otherwise eligible events that ACLED labels North Kivu and Beni when their coordinates uniquely match CD6107. The event flow lists these as province-only records because some named city neighborhoods fall outside the project's city polygon. [Congolese administrative profile](https://caid.cd/?p=2068) and [administrative map](https://www.caid.cd/cartes/downloads/109.pdf)
+
+In the pinned November 29, 2026 export the latest event date is November 29, 2025, consistent with the rolling Research-tier delay. The last complete month is **October 2025**. November and December remain unavailable for ACLED. Within available months, a zero indicates that the frozen source contains zero eligible records for that territory and month. Missing fatality values for included events propagate to the aggregate. [ACLED data access and delay](https://acleddata.com/faq-codebook-tools)
+
+```{r}
+result("event_flow", intermediate_dir) |>
+  arrange(decision) |>
+  mutate(decision = gsub("_", " ", decision)) |>
+  knitr::kable(col.names = c("First applicable eligibility decision", "Records"),
+               caption = "Eligibility decisions for the frozen ACLED event export across the three study provinces.")
+```
+
+## Comparison windows and reconciliation
+
+The July–December 2024 comparison uses the same calendar months in 2021–2023 as the reference. The 2025 comparison uses January–October. A monthly mean divides the total recorded outcome in a window by its number of months.
+
+## Reporting-source sensitivity
+
+ACLED reports that routine Kivu Security Tracker coverage ends in November 2023. The sensitivity omits records for which the Tracker is the only distinct name listed in the ACLED source field. Records listing other sources remain eligible. The frozen export lists the Tracker as the sole source for a few Ituri incidents after November 2023. The sensitivity applies the same source-field rule before and after withdrawal and preserves the comparison calendar months. It describes dependence on one named source and leaves changes in the detection of underlying violence unresolved. [ACLED Kivu Security Tracker coverage note](https://acleddata.com/update-log/data-update-integration-data-kivu-security-tracker-acleds-democratic-republic-congo)
+
+```{r}
+result("province_acled_period_comparison") |>
+  transmute(Province = province,
+            Comparison = if_else(comparison_year == 2024, "Jul–Dec 2024", "Jan–Oct 2025"),
+            Period = if_else(period == "post", "Post", "Matched months in 2021–2023"),
+            Months = months,
+            Incidents = total_incidents,
+            `Tracker-only incidents` = tracker_only_incidents,
+            `Incidents per month` = incidents,
+            `Incidents per month excluding Tracker-only` = incidents_excluding_tracker_only,
+            `Event fatalities per month` = event_fatalities) |>
+  knitr::kable(digits = 1, caption = "Seasonal ACLED comparisons and Tracker-only incidence sensitivity by province.")
+```
+
+### Reporting break-even assumptions
+
+For each source rule and matched window, let \(s=0\) denote the 2021–2023 reference and \(s=1\) the comparison period. Let \(m_s>0\) be the mean recorded count per month, \(\lambda_s>0\) the latent mean incident count per month, and \(p_s\in(0,1]\) an assumed incident detection probability, constant within that window. Treat the sample means as plug-in estimates of the recorded means and assume no false-positive events. The model is \(m_s=p_s\lambda_s\). The scalar ratios satisfy
+
+$$
+\underbrace{\frac{\lambda_1}{\lambda_0}}_{\text{latent incidence ratio}}
+=
+\underbrace{\frac{m_1}{m_0}}_{\text{observed count ratio}}
+\Big/
+\underbrace{\frac{p_1}{p_0}}_{\text{relative detection}}.
+$$
+
+In other words, divide the observed ratio by the assumed change in detection. Equality of latent means requires \(p_1/p_0=m_1/m_0\). For that equality to be feasible, both probabilities must be at most one. For example, a break-even ratio of 1.67 is feasible only if reference detection is at most about 0.60. The calculation pools areas and treats detection as a window average. Area-specific or severity-dependent changes and changes in event coding can violate this simplification. ACLED and UCDP comparisons use distinct outcome definitions and cannot identify the detection probabilities.
+
+## Facility windows
+
+Each facility case contributes six full months on each side of its reference milestone. The date sits in an excluded month. The output geography is the containing ADM2 territory. Territory windows may overlap in calendar time during the provincial transition. The rebuild checks the observed dates, window boundaries, all case counts, and the ACLED seasonal comparisons and Tracker sensitivity against the frozen source totals.
+
+```{r}
+case_months |>
+  summarise(first_month = min(month), last_month = max(month), months = n(),
+            .by = c(case_id, territory_id, date, period)) |>
+  left_join(select(register, case_id, site), by = "case_id", relationship = "many-to-one") |>
+  arrange(date, desc(period)) |>
+  transmute(Facility = site, Territory = territory_id, Milestone = date, Period = period,
+            First = format(first_month, "%b %Y"), Last = format(last_month, "%b %Y"), Months = months) |>
+  knitr::kable(caption = "Exact facility-case windows.")
+```
+
+## Documentary evidence and reporting gaps
+
+The documentary register distinguishes formal decisions, dated transfers, dates reported after the fact, facility custody, operational activity, and monitoring coverage. Publication dates can differ from occurrence dates. For Rutemba, a June 25 release describes an ongoing transfer, local reporting dates a ceremony to June 27, and the September UN report confirms completion. The date of functional transfer remains uncertain. For Mikenge, a field report describes a July departure after the official June 30 withdrawal milestone. The September UN report records earlier operations cessation and delayed transfer. These distinctions preserve both the institutional timeline and local observations. [Rutemba field reporting](https://radiolacolombe.net/4754-2/) · [September Secretary-General report](https://digitallibrary.un.org/record/4062332/files/S_2024_689-EN.pdf) · [Conflict Sensitivity Hub field note](https://cs-hub.org/app/uploads/2024/09/Rapport-synthese-sur-les-effets-du-retrait-de-la-Mission-de-lOrganisation-des-Nations-Unies-pour-la-Stabilisation-au-Congo-22MONUSCO22-Periode-couverte-Mai-juin-2024.pdf)
+
+The Protection Cluster’s first-half and July 2024 tables identify Fizi, Kalehe, and Uvira. The November table also identifies Shabunda, Mwenga, and Walungu. A territory’s omission from a table leaves its monitoring status uncertain. Source fields describe the composition of observed reports, and the denominator for event detection remains unknown. [First-half report](https://globalprotectioncluster.org/sites/default/files/2024-08/points_saillants_situation_de_protection_en_rd_congo_apercu_semestriel_janvier-juin_2024.pdf) · [July report](https://globalprotectioncluster.org/sites/default/files/2024-08/points_saillants_situation_de_protection_en_rd_congo_juillet_2024_1.pdf) · [November report](https://globalprotectioncluster.org/sites/default/files/2025-01/points_saillants_situation_de_protection_en_rd_congo_novembre_2024.pdf)
+
+```{r}
+evidence("public_records") |>
+  filter(!startsWith(record_id, "deployment_history_")) |>
+  transmute(Scope = scope, Record = link(paste(publisher, locator, sep = " · "), url),
+            Evidence = what_it_establishes, Unresolved = unresolved) |>
+  knitr::kable(escape = FALSE, caption = "Public records used to assess protection and observation.")
+```
+
+The September 2023 Protection Cluster report attributes a recorded decline in part to a technical problem in UNHCR’s collection system. The 2024 annual report describes plans to extend a published partner coverage dashboard to South Kivu. The public UNHCR system reports province-level aggregates and restricts detailed field assignments and exports by profile. The available public record supplies examples of changing observation and leaves territory-by-month coverage incomplete. [September 2023 report, page 8](https://globalprotectioncluster.org/sites/default/files/2023-11/points_saillants_situation_de_protection_sept_2023.pdf) · [2024 annual report](https://globalprotectioncluster.org/sites/default/files/2025-03/rapport_annuel_du_cluster_protection_rd_congo_annee_2024.pdf) · [UNHCR alert and response system](https://sar-drc.unhcr.org/)
+
+```{r}
+register |>
+  arrange(date) |>
+  transmute(Date = date, Location = site, Milestone = gsub("_", " ", milestone),
+            Timing = if_else(date_verified, "Exact for this entry", "Period marker, reported by, or disputed"),
+            Record = link(evidence, source_url)) |>
+  knitr::kable(escape = FALSE, caption = "Documentary chronology. Timing applies to the named milestone, which may be a ceremony or an assessment.")
+```
+
+## Research design
+
+The primary outcome is monthly ACLED civilian-targeted incidents in the territory or documented protection area. Associated event fatalities are secondary. The two outcomes follow the same eligibility rules throughout. Each protection intervention needs a dated definition and a geographic area it could plausibly affect. A mapped military post shows the presence of a listed unit. Operational exposure requires additional evidence, such as the start of patrols or documented protection coverage. [Geo-PKO documentation](https://www.uu.se/en/department/peace-and-conflict-research/research/research-data/geo-pko-dataset)
+
+### First estimate the change during peacekeeping
+
+Start with documented local deployment or activity changes and enough full months before and after them to compare like seasons. Screen candidate comparison areas for comparable prior violence trends, source coverage and concurrent security changes. When these conditions hold, compare the exposed area's change with that of comparable areas where the documented protection change occurs later or is absent. Estimate the difference in incidents per month, with uncertainty, over prespecified horizons. Examine leads around the change for anticipation and use timing and geographic sensitivity checks. When deployments respond to rising violence, establish a credible comparison for that same threat before interpreting a subsequent decline as a peacekeeping effect. [Callaway and Sant’Anna on comparisons with staggered timing](https://doi.org/10.1016/j.jeconom.2020.12.001)
+
+The UN established MONUC in 1999 and transitioned to MONUSCO in 2010. UN records document observer teams in Bukavu and Uvira by August 2001. The later facility openings mark local changes in the mission's presence. For Kamanyola and Bunyakiri, the deployment map documents military observers before those changes. For Kavumu, the date bounds a base in the airport vicinity. For Sange, the records bound early field operations and later base presence separately. [UN mission history](https://monusco.unmissions.org/en/node/11837)
+
+```{r}
+evidence("public_records") |>
+  filter(startsWith(record_id, "deployment_history_")) |>
+  transmute(Place = scope, Evidence = what_it_establishes, Remaining = unresolved,
+            Source = link(paste(publisher, locator, sep = " · "), url)) |>
+  knitr::kable(escape = FALSE, caption = "Earliest verified local peacekeeping evidence and subsequent base milestones.")
+```
+
+#### Historical ACLED baseline
+
+ACLED lists national coverage from January 1997. The audit uses a separate nationwide event export labeled November 30, 2026. The November 29 snapshot supplies all handover outcomes. The shared 2015 year checks for differences in event IDs and all corresponding fields. [ACLED coverage](https://acleddata.com/methodology/countrytime-period-coverage) · [ACLED historical revisions](https://acleddata.com/faq/historical-acled-data-ever-revised)
+
+```{r}
+#| results: asis
+historical_available <- identical(Sys.getenv("SOUTH_KIVU_HISTORICAL_AUDIT"), "true")
+if (historical_available) {
+  overlap <- result("historical_acled_overlap", intermediate_dir)
+  pre_mission <- result("historical_acled_pre_mission", intermediate_dir)
+  count_text <- function(value) format(value, big.mark = ",", trim = TRUE)
+  cat(sprintf(
+    paste0("The export contains **%s events before 2015**. In the 2015 overlap, ",
+           "**%s of %s** frozen IDs also appear in the historical export. ",
+           "%s IDs occur only in the historical export and %s shared rows differ in any field.\n\n"),
+    count_text(overlap$events_before_2015), count_text(overlap$shared_2015),
+    count_text(overlap$frozen_2015), count_text(overlap$historical_only_2015),
+    count_text(overlap$shared_with_differences)
+  ))
+  cat(sprintf(
+    paste0("From January 1997 to October 1999, before MONUC's formal establishment, ",
+           "ACLED records **%s eligible South Kivu incidents across %s of %s months**. ",
+           "At least one event of any type is recorded in %s months.\n\n"),
+    pre_mission$eligible_incidents, pre_mission$months_with_incidents,
+    pre_mission$months, pre_mission$months_with_any_record
+  ))
+} else {
+  cat("Stage the authorized historical export as `acled_historical.csv` to generate the audit tables.\n\n")
+}
+```
+
+Each local screen uses the associated OCHA territory and 24 full months on either side. It omits March 2005 for Kamanyola, 2004 for Bunyakiri, October 2002 through February 2003 for Kavumu, and 2005 for Sange. The Sange comparison is dated to the year of documented operations. The base opening is unresolved. Months with a record of any event type are a reporting proxy. Named-site counts additionally require the most precise location code and the place name itself. [ACLED codebook](https://acleddata.com/methodology/acled-codebook) · [ACLED sourcing](https://acleddata.com/methodology/sourcing)
+
+```{r}
+if (historical_available) {
+  result("historical_acled_site_windows", intermediate_dir) |>
+    transmute(Site = site, Period = period,
+              Window = paste(format(first_month, "%b %Y"), format(last_month, "%b %Y"), sep = " – "),
+              `Months with any record` = months_with_any_record,
+              `Eligible incidents` = eligible_incidents,
+              `Months with incidents` = months_with_incidents,
+              `Named-site incidents` = exact_place_incidents) |>
+    knitr::kable(caption = "Historical coverage and incident counts by facility territory and 24-month window.")
+}
+```
+
+```{r}
+#| results: asis
+if (historical_available) {
+  cat(paste0(
+    "The pre-opening counts for Kamanyola and Bunyakiri each rely on three incidents, ",
+    "spread across three months in Walungu and two in Kalehe. ",
+    "Radio Okapi appears on 1 of 3 eligible Walungu records before the opening and 8 of 20 after. ",
+    "Radio Maendeleo appears on none of the 3 eligible Kalehe records before and 11 of 22 after. ",
+    "Kabare has one ACLED record of any type ",
+    "before the Kavumu opening interval and none in the 24 months after it. ",
+    "Uvira has nine eligible incidents before and three after the documented Sange operations year, ",
+    "with a single eligible record coded to Sange itself across both windows.\n\n"
+  ))
+}
+```
+
+The early data provide descriptive wartime context. Sparse local records and changing source composition leave the original peacekeeping effect unidentified. The region also experienced changes in fighting and territorial control around the deployments. Interpreting changes in the recorded counts as changes in underlying violence would require comparable reporting and a credible comparison area with documented exposure. The available evidence leaves open whether the 2024 handover reversed or preserved an earlier effect.
+
+Later deployments are worth screening separately. In Ituri, MONUSCO opened a temporary base at Drodro on January 7, 2022 after attacks and displacement. The mission was already protecting displaced civilians nearby. This documents a local change, along with threat-driven placement and overlapping protection. An analysis of that deployment would need a documented catchment and a comparison exposed to a similar threat. [MONUSCO announcement on Drodro](https://monusco.unmissions.org/fr/node/11190)
+
+### Permanent-base upgrades in Bunyakiri and Kamanyola
+
+MONUSCO dated Bunyakiri’s conversion to 2016 and attributed the expansion to persistent insecurity. Radio Okapi quotes the mission head dating Kamanyola’s conversion to 2017. A 2012 mission briefing documents prior activity in both areas. In September 2017 the mission described an emergency response from its Kamanyola base after a shooting, leaving the timing of the permanent conversion unresolved. The earliest company-coded entries in the reviewed MONUSCO Geo-PKO map extract date to December 2018 for Kamanyola and December 2020 for Bunyakiri. These observations leave the month, magnitude and catchment of any operational change unknown. [Bunyakiri mission release](https://monusco.unmissions.org/sites/default/files/pr_monusco_base_transfer_is_first_handover_to_drc_armed_forces_in_context_of_disengagement_from_south_kivu_0.pdf) · [Kamanyola handover account](https://www.radiookapi.net/2024/02/29/actualite/securite/desengagement-de-la-monusco-bintou-keita-remet-la-base-de-kamanyola-la) · [2012 briefing](https://monusco.unmissions.org/fr/actualites/conference-de-presse-des-nations-unies-du-mercredi-03-octobre-2012) · [September 2017 response](https://monusco.unmissions.org/fr/news/la-monusco-apporte-son-secours-dans-la-tragedie-de-kamanyola-et-appelle-a-une-enquete) · [Geo-PKO](https://www.uu.se/en/department/peace-and-conflict-research/research/research-data/geo-pko-dataset)
+
+The screen compares two full calendar years on either side of each conversion year and omits the conversion year itself. The frozen export supplies 2015–2025. The audited historical export supplies 2014 for the longer Bunyakiri baseline. When that file is unavailable, Bunyakiri has one full pre-conversion year. All outcomes apply the same ACLED event, geography and precision rules. The named-site count also requires the highest location precision and a matching facility locality name in ACLED. A month with an ACLED record of any type is a reporting proxy.
+
+```{r}
+result("permanent_base_conversion_windows", intermediate_dir) |>
+  transmute(Site = site, Period = period,
+            Years = paste(format(first_month, "%Y"), format(last_month, "%Y"), sep = "–"),
+            Months = months, `Months with any record` = months_with_any_record,
+            `Territory incidents` = incidents,
+            `Without Tracker-only` = incidents_excluding_tracker_only,
+            `Named-site incidents` = named_site_incidents) |>
+  knitr::kable(caption = "ACLED coverage and incidents around permanent-base conversions.")
+```
+
+The official ACLED Tracker backfill begins in 2018, inside both post-conversion windows. Bunyakiri’s territory comparison changes direction when events sourced solely to the Tracker are excluded. Kamanyola’s recorded increase remains. In both cases the rest of South Kivu also recorded increases, including after the same source exclusion. Its earlier trends differ from the case territories. The annual screen covers the other seven South Kivu territories and cities, whose own exposure and conflict trajectories leave them unsuitable as an established comparison. The territory and named-site counts assess different geographic scales. The record contains too few events at the named sites to use them alone. [ACLED Tracker coverage](https://acleddata.com/update-log/data-update-integration-data-kivu-security-tracker-acleds-democratic-republic-congo)
+
+The handover screen compares the first six full months after each local transfer with the same calendar months before the conversion, under the permanent base in 2022–2023, and in 2025. The earlier pairs of years are averaged per six-month season. The April cessation and June provincial withdrawal are distinct milestones. The early Kamanyola season begins while the mission was still present elsewhere in the province.
+
+```{r}
+result("permanent_base_handover_seasons", intermediate_dir) |>
+  transmute(Site = site, Period = period, `Months in comparison` = months,
+            `Incidents per six months` = incidents_per_six_months,
+            `Without Tracker-only` = incidents_per_six_months_excluding_tracker_only,
+            `Reported event fatalities, total` = reported_event_fatalities) |>
+  knitr::kable(caption = "Season-matched incidents and reported event fatalities. Bunyakiri uses May–October and Kamanyola uses March–August.")
+```
+
+Bunyakiri’s territory was above its pre-conversion reference in both post-handover seasons. Kamanyola’s territory was below the reference in 2024 and above it in 2025. ACLED recorded any kind of event in two of the six months in the first post-handover Kamanyola season. This pattern also appears after excluding Tracker-only incidents. Both conversions lack a verified change in protection intensity and a credible counterfactual. Both handovers occurred under one withdrawal policy, and the post-handover period spans the early 2025 escalation. The comparisons leave both the effect of the upgrades and the persistence of any reduction unidentified.
+
+### Then estimate the handover effect and assess persistence
+
+The provincial intervention is the South Kivu withdrawal, with July 2024 as the first complete month after official completion. April 30 marks the cessation of operations, and the four dated facility transfers support local descriptive windows. Their timing differs within a single withdrawal policy. A causal handover estimate would compare observed South Kivu outcomes with a credible estimate of what the same areas would have experienced under continued protection. Screen candidate comparisons for similar pre-handover trajectories, source continuity, troop reallocation and displacement. Document the lead-in to the withdrawal and examine July–December 2024 and January–October 2025 separately, given the early 2025 regional escalation. North Kivu and Ituri enter the current analysis as descriptives.
+
+A reversal of an earlier peacekeeping reduction requires evidence that the reduction existed and that the post-handover outcome is close to a comparable pre-deployment reference. Persistence requires the post-handover outcome to remain below that reference. Compare season-matched observed levels and, where feasible, estimate what violence would have been by the post-handover period without the earlier protection. Set a substantively meaningful tolerance for a return before estimation and report the uncertainty around it. Separate evidence of persistent reduction from evidence that attributes it to prior peacekeeping. The documented domestic protection arrangements inform that mechanism question.
+
+### Can the 2024 handover effect be estimated?
+
+The target is the change in South Kivu’s civilian-targeted violence after the provincial handover relative to what the same province would have experienced under continued MONUSCO protection. July–December 2024 is the primary comparison period. May–December uses the earlier cessation date. January–October 2025 is examined separately because the early 2025 offensive and displacement changed the conflict setting. North Kivu and Ituri remain descriptive comparisons. The four site transfers occur within one phased withdrawal. Their timing and the available territory-level outcomes do not establish comparable areas with independent changes in protection. [MONUSCO cessation announcement](https://monusco.unmissions.org/en/node/11693) · [Withdrawal completion](https://monusco.unmissions.org/fr/node/11723) · [Early 2025 Security Council report](https://documents.un.org/api/symbol/access?l=en&s=S%2F2025%2F202&t=pdf)
+
+Fit the frozen ACLED South Kivu counts through November 2023, starting in either January 2018 or January 2021. The longer window begins with the first year of ACLED’s completed Tracker backfill. A sensitivity ends the recent fit in October 2023, before the joint plan was signed on November 21. December 2023 brought both the Security Council mandate and the loss of routine Tracker coverage. January–June 2024 is held out as a transition period. The first benchmark forecasts from the historical mean for each calendar month. The second uses a Poisson mean model with calendar-month indicators and a linear trend on the log mean, extrapolating only the pre-period fit. The audit uses the forecasts to test sensitivity to trend and seasonality assumptions. All outcomes use ACLED. The source sensitivity removes records sourced solely to the Tracker and any reported fatalities associated with them. [Joint plan](https://monusco.unmissions.org/en/press-releases/pr-the-government-of-the-drc-and-monusco-sign-a-disengagement-plan-for-the) · [ACLED Tracker coverage](https://acleddata.com/update-log/data-update-integration-data-kivu-security-tracker-acleds-democratic-republic-congo) · [Interrupted time-series methods](https://pmc.ncbi.nlm.nih.gov/articles/5407170/)
+
+```{r}
+handover_benchmarks <- result("south_kivu_handover_benchmark_windows", intermediate_dir)
+handover_benchmarks |>
+  filter(exercise == "Withdrawal diagnostics",
+         phase != "July-November 2024 after withdrawal",
+         source_series == "Exclude Tracker-only") |>
+  summarise(Observed = first(observed_total),
+            `Lowest forecast` = min(predicted_total), `Highest forecast` = max(predicted_total),
+            .by = c(first_month, phase, outcome)) |>
+  arrange(first_month, phase, desc(outcome)) |>
+  transmute(Period = phase, Outcome = if_else(outcome == "incidents", "Incidents", "Reported event fatalities"),
+            Observed, `Lowest forecast`, `Highest forecast`) |>
+  knitr::kable(digits = 1, caption = "South Kivu diagnostic totals with Tracker-only records excluded. The low and high values bracket the point forecasts from different specifications.")
+```
+
+After removing Tracker-only events, all six forecasts put July–December 2024 incidents above the observed count. The direction is the same when May starts the post-cessation period. The predicted shortfall also begins during January–April, while the withdrawal was underway and before either formal endpoint. Reported fatalities and their forecasts give a different result in July–December. The observed total falls between the lowest and highest benchmarks.
+
+Check the same forecasting procedure in July–November 2021, 2022 and 2023. Each validation forecast uses event months through November of the previous year. The exercises use the frozen export and therefore retain any retrospective revisions it contains. The July–November 2024 forecasts in this comparison use the matching November cutoff. Monthly error is the average absolute difference between the recorded and forecast monthly count. The forecasts use two training lengths and two methods. In 2021, the two training windows coincide.
+
+```{r}
+handover_benchmarks |>
+  filter(outcome == "incidents", source_series == "Exclude Tracker-only",
+         phase %in% c("July-November validation", "July-November 2024 after withdrawal"),
+         training_window != "Recent fit ending October") |>
+  summarise(Observed = first(observed_total),
+            `Lowest forecast` = min(predicted_total), `Highest forecast` = max(predicted_total),
+            `Smallest monthly error` = min(mean_absolute_monthly_error),
+            `Largest monthly error` = max(mean_absolute_monthly_error), .by = target_year) |>
+  rename(Year = target_year) |>
+  arrange(Year) |>
+  knitr::kable(digits = 1, caption = "July–November incident forecasts and absolute monthly errors. The 2021–2023 rows are pre-withdrawal validation exercises.")
+```
+
+The calendar-month means outperformed the count trends on absolute monthly incident errors in every Tracker-excluded pre-withdrawal test. Even with the mean benchmarks alone, the pre-withdrawal 2023 count fell below both forecasts. The July–November 2024 forecast errors are comparable to or smaller than those in the earlier validation exercises. Excluding Tracker-only events reduces dependence on that source while leaving changes in ascertainment unresolved. The 2024 ceasefire and 2025 offensive further limit attribution to a single interruption. A post-handover forecast gap can describe a departure from South Kivu’s earlier recording pattern. The timing, source coverage and validation results leave the handover effect unidentified. [Secretary-General report on the 2024 ceasefire, paragraphs 6–7](https://documents.un.org/api/symbol/access?l=en&s=S%2F2024%2F689&t=pdf)
+
+#### Corrected North Kivu benchmark
+
+The regional benchmark scales corrected North Kivu monthly counts by the ratio of South Kivu to North Kivu totals in January 2021-December 2022, separately for each outcome and source rule. The calibration excludes January-November 2023 for a pre-withdrawal check. A sensitivity recalibrates through November 2023. In both fits, the 2024 and 2025 comparisons use observed North Kivu counts and a scale fixed before the withdrawal.
+
+```{r}
+result("south_kivu_north_kivu_benchmark", intermediate_dir) |>
+  filter(series == "incidents_excluding_tracker_only",
+         phase %in% c("2023 pre-withdrawal validation", "January-June 2024 transition",
+                      "July-December 2024 after withdrawal", "January-October 2025")) |>
+  transmute(Period = phase, Months = months, Recorded = south_kivu_total,
+            Benchmark = benchmark_total, `Gap per month` = gap_per_month,
+            `Benchmark after recalibration` = refit_benchmark_total) |>
+  knitr::kable(digits = 1, caption = "South Kivu recorded incidents and corrected North Kivu benchmark totals, excluding Tracker-only records.")
+```
+
+The corrected North Kivu benchmark missed by 3.2 incidents per month on average in the 2023 validation after excluding Tracker-only records. South Kivu's gap from the benchmark was larger during the January-June 2024 transition than in July-December after formal withdrawal. The ordering held with all eligible incidents and with the extended calibration. The reported fatality benchmark overpredicted the South Kivu validation total, 239.9 versus 80. Continued MONUSCO presence in North Kivu makes it a descriptive benchmark. The different conflict trajectories and the pre-withdrawal gap leave the causal comparison unresolved.
+
+## Multilevel model and sensitivity checks
+
+### Nested longitudinal models fitted by maximum likelihood
+
+The nine OCHA areas are level 2. The 58 calendar months within each area are level 1. \(j\in\{1,\ldots,9\}\) indexes areas and \(t\in\{1,\ldots,58\}\) indexes months. \(Y_{tj}\in\{0,1,\ldots\}\) is the recorded incident count under a specified source rule. Conditional on the area effects and calendar predictors, \(Y_{tj}\) follows a negative-binomial distribution with mean \(\mu_{tj}>0\) and size \(\theta>0\). Conditional variance is \(\mu_{tj}+\mu_{tj}^{2}/\theta\). The varying-slopes model specifies
+
+$$
+\underbrace{\log\mu_{tj}}_{\text{conditional log mean}}
+=
+\underbrace{\beta_0+\gamma_{c(t)}+\delta_{h(t)}}_{\text{common calendar and phase effects}}
++
+\underbrace{b_{0j}+b_{1j}I_{1t}+b_{2j}I_{2t}}_{\text{area intercept and phase deviations}}.
+$$
+
+Here \(\beta_0\in\mathbb R\) is the January 2021 log mean at zero area effects. The calendar map \(c(t)\) returns one of 12 months of the year, and \(h(t)\) returns one of the seven study phases: 2021, 2022, January–November 2023, December 2023, January–June 2024, July–December 2024, and January–October 2025. The real-valued vectors \(\gamma\) and \(\delta\) contain their fixed log-count contrasts, with January and 2021 set to zero. The indicators \(I_{1t},I_{2t}\in\{0,1\}\) flag July–December 2024 and January–October 2025. The three real-valued area deviations \(b_{0j},b_{1j},b_{2j}\) have independent mean-zero Gaussian distributions with estimated standard deviations \(\sigma_0,\sigma_1,\sigma_2\geq0\). The model assumes independence across areas and conditional independence across months. It uses one full calendar month as the observation unit. A valid log population offset would require a positive population-at-risk series that reflects displacement over time. The available data support counts per area-month.
+
+In other words, the model compares changes within areas over the same provincial calendar, allowing each area’s baseline and later phases to depart from the common trajectory. The unconditional means fit keeps only the intercept and area intercept. The seasonal random-intercept fit adds the common month and phase effects. The third fit adds two area-specific phase slopes with a diagonal covariance. With nine areas, we fix intercept–slope and slope–slope correlations at zero to limit the number of variance parameters. Each specification uses Laplace-approximated maximum likelihood via `lme4::glmer.nb()`. REML from the Gaussian linear mixed model is inapplicable to these fits. AIC is compared within source rule on identical rows. A zero variance is a boundary estimate, so an ordinary chi-squared likelihood-ratio test would be inappropriate for selecting random slopes.
+
+```{r}
+course_models <- result("south_kivu_course_models", intermediate_dir)
+course_models |>
+  transmute(Records = source_series, Model = model, AIC = aic,
+            `NB size` = nb_size, `Intercept SD` = intercept_sd,
+            `Late-2024 slope SD` = late_2024_sd, `2025 slope SD` = followup_sd,
+            `Count ICC` = count_icc, Converged = converged, Singular = singular) |>
+  knitr::kable(digits = 2, caption = "Maximum-likelihood model comparison. Random-effect SDs are on the log-count scale.")
+```
+
+The unconditional count-scale ICC is the marginal correlation of two conditionally independent month counts for the same randomly drawn area under the intercept-only model. It divides the between-area variance in the conditional mean by the total marginal count variance, which also includes mean within-area negative-binomial variance. The adjusted fits imply different count-scale correlations at different expected counts and phases. A single Gaussian ICC would obscure that dependence.
+
+```{r}
+result("south_kivu_course_area_modes", intermediate_dir) |>
+  filter(model == "Independent phase slopes") |>
+  transmute(Records = source_series, Area = area, `Intercept deviation` = intercept,
+            `Late-2024 deviation` = late_2024, `2025 deviation` = followup) |>
+  knitr::kable(digits = 2, caption = "Partially pooled area effects as conditional modes on the log-count scale.")
+```
+
+These conditional modes play the role that BLUPs play in a Gaussian mixed model. They express departures from the common trajectory and shrink toward zero. They are conditional on the estimated variance and mean structure. A slope SD at or near zero shrinks the corresponding area departures to zero.
+
+```{r}
+result("south_kivu_course_diagnostics", intermediate_dir) |>
+  transmute(Records = source_series, Model = model, Check = diagnostic, Observed = observed,
+            `90% replication range` = sprintf("%.2f to %.2f", replicated_low_90, replicated_high_90)) |>
+  knitr::kable(digits = 2, caption = "Observed diagnostics and central 90% ranges from 1,000 conditional replications per fitted model.")
+```
+
+The lag check pairs consecutive Pearson residuals within each area. Replications fix the estimated parameters and the fitted area effects and simulate independent negative-binomial counts. The ranges show how frequently a fit would generate comparable residual clustering, numbers of zeros, or peak counts under its own assumptions. These are conditional fit checks. Their range does not propagate parameter uncertainty or establish stable reporting.
+
+### Regularized estimates of area trajectories
+
+The model uses monthly counts of recorded civilian-targeted incidents for 522 observed area-months across nine South Kivu areas. The outcome follows a negative-binomial distribution conditional on the area, calendar month and analysis period. Common period effects distinguish 2021, 2022, January-November 2023, December 2023, January-June 2024, July-December 2024, and January-October 2025. December 2023 has its own period because the withdrawal mandate and the Tracker coverage break both occurred then. The model also includes a varying intercept for each area and a separate area deviation for each of the three later periods. Observations are modeled as conditionally independent given these terms. Counts describe area-months, with no adjustment for population or reporting intensity.
+
+The intercept has a Gaussian prior centered on the logarithm of 1.5 with a standard deviation of 2.0. On the log incidence scale, the zero-centered Gaussian prior standard deviations are 1.2 for common period effects, 0.65 for calendar-month effects and 1.25 for area intercepts. The main fit uses 0.8 for area-by-period deviations and checks 0.45 and 1.35. The log of the negative-binomial size parameter has a Gaussian prior centered on the logarithm of 2.0 with a standard deviation of 1.25. The implementation finds the posterior mode and uses a local Gaussian approximation for uncertainty. Changes compare fitted average monthly counts within each area with the same calendar months of 2021-2023. The approximate 90% intervals use the fifth and ninety-fifth percentiles of 4,000 draws and describe uncertainty conditional on the model and source rules.
+
+In the main fit, both the observed number of zero months and the observed maximum monthly count fell within their respective 90% model-based replication ranges for each source rule. The lag-one correlation of adjacent standardized residuals within areas was 0.09 with all eligible incidents and 0.05 after excluding Tracker-only incidents. The main contributing areas were stable across the three settings for area-by-period variation. These checks assess fit to observed records. The regularized model has a varying wind-down slope as well as later slopes and uses fixed prior scales, so its residual correlations differ from the maximum-likelihood fits above. Neither specification estimates reporting completeness.
+
+### February 2025 and later months
+
+The sensitivity refits the same panel with January 2025, February 2025 and March-October 2025 as separate periods. The February phase spans the advance into Kabare and takeover of Bukavu. The fitted March-October increases persisted in both areas under both source rules. In February, nine of Kabare's ten records preceded the February 14 seizure of Kavumu Airport, while 14 of Bukavu's 15 records occurred on or after the February 16 takeover. The monthly phase covers incidents on both sides of these milestones. [UN fact-finding report, paragraph 14](https://digitallibrary.un.org/record/4096918/files/A_HRC_60_80-EN.pdf)
+
+```{r}
+result("south_kivu_multilevel_february_changes", intermediate_dir) |>
+  filter(area_phase_prior_sd == 0.8, source_series == "Exclude Tracker-only",
+         area %in% c("Kabare", "Bukavu"), period %in% c("February 2025", "March-October 2025")) |>
+  arrange(match(area, c("Kabare", "Bukavu")), match(period, c("February 2025", "March-October 2025"))) |>
+  transmute(Area = area, Period = period, `Fitted change` = median_change_per_month,
+            `90% interval` = sprintf("%.2f to %.2f", interval_low_90, interval_high_90)) |>
+  knitr::kable(digits = 2, caption = "February and March-October fitted changes in incidents per month, excluding Tracker-only records.")
+```
+
+### Concentration and episode counting
+
+For each omission, the model removes the selected 2025 calendar months from the fit across all nine areas. Each estimate compares the remaining months with the corresponding months in 2021-2023. The first exercise omits each March-October month in turn. The other exercises omit each area's two or three highest-count months in that window. The approximate intervals use 6,000 draws for each omission. After dropping the three highest-count months, the Tracker-excluded increase remained larger in Kabare. With all records, intervals for both areas included zero.
+
+```{r}
+peak_sensitivity <- result("south_kivu_high_month_sensitivity", intermediate_dir)
+one_month <- peak_sensitivity |>
+  filter(scenario == "Omit one month") |>
+  summarise(low = min(median_change_per_month), high = max(median_change_per_month),
+            .by = c(area, source_series))
+peak_sensitivity |>
+  filter(scenario == "Omit 3 highest-count months", area_used_to_select_peak_months == area) |>
+  left_join(one_month, by = c("area", "source_series"), relationship = "many-to-one") |>
+  arrange(match(area, c("Kabare", "Bukavu")), source_series) |>
+  transmute(Area = area, Records = source_series, `One-month omission range` = sprintf("%.2f to %.2f", low, high),
+            `Three months omitted` = omitted_months_2025, `Fitted change` = median_change_per_month,
+            `90% interval` = sprintf("%.2f to %.2f", interval_low_90, interval_high_90)) |>
+  knitr::kable(digits = 2, caption = "Fitted changes in incidents per month after omitting high-count months in 2025.")
+```
+
+ACLED's event notes describe five Bukavu entries on March 10-14 based on one Election-Net report of attacks spanning Bukavu and Goma. The episode sensitivity counts the five Bukavu records once, reducing the March total from 17 to 13 and the March-October total from 45 to 41. The sensitivity adjusts the incident count in one area-month. It leaves ACLED's event records and reported fatalities intact. After refitting, the Tracker-excluded March-October estimate was 3.57 incidents per month above the matched baseline, with an approximate 90% interval of 1.96 to 5.70. The corresponding estimate with all eligible incidents was 2.08, with an interval of 0.41 to 4.49.
+
+## Search and reproducibility record
+
+The public-record search covered UN and government transition documents, local reporting and field interviews, and humanitarian monitoring releases. The search log records each route and documents unavailable evidence. The key missing records are systematic patrol and response logs, territory-month monitoring coverage, and evidence for a comparable geography.
+
+```{r}
+evidence("search_log") |>
+  transmute(Track = track, Sources = sources_checked, Search = search_terms,
+            Finding = usable_evidence, Gap = unresolved) |>
+  knitr::kable(caption = "Public-record search log.")
+```
+
+Run `Rscript code/run.R` with the pinned authorized inputs to prepare the source manifest, produce the R and Python results, run the reconciliation checks, and render both reports. The Python scripts generate the main multilevel results, February refit, high-month omission checks, and episode-counting refit. The corresponding CSVs and the corrected North Kivu benchmark table are in `data/intermediate`. The file `session_info.txt` records the R runtime and `source_manifest.csv` records the input checksums. The [manuscript](manuscript.html) presents the substantive interpretation.

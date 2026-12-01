@@ -1,5 +1,5 @@
-# Source definitions follow the original monthly study. Geography is assigned
-# against the same three-province OCHA layer before restricting to South Kivu.
+# Use the same OCHA boundaries and event rules for each study province.
+study_provinces <- c("South Kivu", "North Kivu", "Ituri")
 study_months <- seq(as.Date("2021-01-01"), as.Date("2025-12-01"), by = "month")
 
 key_text <- function(value) {
@@ -53,7 +53,8 @@ coordinate_match <- function(data, territories) {
   mutate(data, territory_id = destination, coordinate_matches = matches)
 }
 
-read_acled <- function(path, territories) {
+read_acled <- function(path, territories, included_months = study_months,
+                       allow_provincial_beni_alias = FALSE) {
   source <- read_csv(path, col_types = cols(.default = col_character()), show_col_types = FALSE)
   require_columns(source, c("event_id_cnty", "event_date", "country", "admin1", "admin2",
     "civilian_targeting", "fatalities", "longitude", "latitude", "geo_precision",
@@ -75,48 +76,29 @@ read_acled <- function(path, territories) {
   coordinate_match(events, territories) |>
     left_join(labels, by = "territory_id", relationship = "many-to-one") |>
     mutate(month = floor_date(date, "month"),
+           # OCHA labels Beni territory CD6107 as Oicha. Some Beni-labelled
+           # points there are city neighbourhoods, so count them only provincially.
+           beni_oicha_alias = allow_provincial_beni_alias &
+             territory_id %in% "CD6107" & assigned_province %in% "North Kivu" &
+             reported_province %in% "North Kivu" & key_text(reported_territory) %in% "beni",
            geographic_conflict = (!is.na(reported_province) & assigned_province != reported_province) |
-             (!is.na(reported_territory) & normalize_territory(reported_territory) != normalize_territory(assigned_territory)),
+             (!beni_oicha_alias & !is.na(reported_territory) &
+                normalize_territory(reported_territory) != normalize_territory(assigned_territory)),
            decision = case_when(
-             !month %in% study_months ~ "outside_study_period",
+             !month %in% included_months ~ "outside_study_period",
              coordinate_matches > 1L ~ "multiple_polygon_matches",
              is.na(territory_id) ~ "outside_study_or_unresolved",
-             assigned_province != "South Kivu" ~ "outside_south_kivu",
              geographic_conflict %in% TRUE ~ "admin_coordinate_conflict",
              !geo_precision %in% c(1, 2) ~ "location_precision",
              !time_precision %in% 1 ~ "date_precision",
              !targeted ~ "outside_civilian_targeting",
-             TRUE ~ "included"))
+             beni_oicha_alias ~ "included_provincial_only",
+             TRUE ~ "included")) |>
+    select(-beni_oicha_alias)
 }
 
-read_ucdp <- function(path, territories) {
-  extract_dir <- tempfile("south_kivu_ged_")
-  dir.create(extract_dir)
-  on.exit(unlink(extract_dir, recursive = TRUE))
-  entries <- unzip(path, list = TRUE)$Name
-  csv <- entries[grepl("^[^/\\\\]+\\.csv$", entries, ignore.case = TRUE)]
-  if (length(csv) != 1L) stop("Expected one GED CSV.")
-  events <- read_csv(unzip(path, files = csv, exdir = extract_dir), show_col_types = FALSE,
-                     col_select = all_of(c("id", "country", "type_of_violence", "date_start", "date_end",
-                                         "where_prec", "latitude", "longitude", "deaths_civilians", "source_office"))) |>
-    filter(country == "DR Congo (Zaire)", type_of_violence == 3L) |>
-    mutate(date_start = as.Date(date_start), date_end = as.Date(date_end),
-           month = floor_date(date_start, "month"))
-  unique_key(events, "id", "GED")
-  if (!nrow(events)) stop("No DRC one-sided violence in GED.")
-  south_ids <- territories$territory_id[territories$province == "South Kivu"]
-  coordinate_match(events, territories) |>
-    mutate(decision = case_when(
-      !month %in% study_months ~ "outside_study_period",
-      is.na(territory_id) ~ "outside_study_or_unresolved",
-      !territory_id %in% south_ids ~ "outside_south_kivu",
-      !where_prec %in% c(1, 2) ~ "location_precision",
-      is.na(date_end) | date_end < date_start | month != floor_date(date_end, "month") ~ "cross_month_or_invalid_date",
-      TRUE ~ "included"))
-}
-
-prepare_sources <- function(input_dir, result_dir) {
-  manifest <- read_csv("evidence/data_sources.csv", show_col_types = FALSE) |>
+prepare_sources <- function(input_dir, documentary_dir, intermediate_dir) {
+  manifest <- read_csv(file.path(documentary_dir, "data_sources.csv"), show_col_types = FALSE) |>
     mutate(path = file.path(input_dir, file_name))
   if (any(!file.exists(manifest$path))) {
     stop("Stage the required inputs: ", paste(manifest$path[!file.exists(manifest$path)], collapse = ", "))
@@ -127,11 +109,10 @@ prepare_sources <- function(input_dir, result_dir) {
   if (any(!is.na(manifest$expected_sha256) & manifest$sha256 != manifest$expected_sha256)) {
     stop("Source checksum mismatch. Use the pinned inputs documented in the README.")
   }
-  write_csv(select(manifest, -path), file.path(result_dir, "source_manifest.csv"))
+  write_csv(select(manifest, -path), file.path(intermediate_dir, "source_manifest.csv"))
   path <- setNames(manifest$path, manifest$source_id)
   territories <- read_territories(path[["ocha"]])
-  acled <- read_acled(path[["acled"]], territories)
-  ucdp <- read_ucdp(path[["ucdp"]], territories)
+  acled <- read_acled(path[["acled"]], territories, allow_provincial_beni_alias = TRUE)
 
   receipt <- read_csv(path[["acled_receipt"]], col_types = cols(.default = col_character()))
   fields <- c("exported_at", "country", "start_date", "end_date", "event_types")
@@ -149,16 +130,16 @@ prepare_sources <- function(input_dir, result_dir) {
     stop("ACLED receipt disagrees with the pinned snapshot coverage.")
   }
   last_complete_month <- floor_date(available_through + 1, "month") %m-% months(1)
-  acled <- mutate(acled, decision = if_else(decision == "included" & month > last_complete_month,
+  acled <- mutate(acled, decision = if_else(
+    decision %in% c("included", "included_provincial_only") & month > last_complete_month,
                                           "outside_complete_acled_months", decision))
   write_csv(tibble(exported_at = as.Date(receipt$exported_at), requested_end = as.Date(receipt$end_date),
                    last_event, available_through, last_complete_month, export_rows = nrow(acled)),
-            file.path(result_dir, "acled_snapshot_coverage.csv"))
-  write_csv(bind_rows(count(acled, decision, name = "events") |> mutate(system = "ACLED", .before = 1),
-                     count(ucdp, decision, name = "events") |> mutate(system = "UCDP", .before = 1)),
-            file.path(result_dir, "event_flow.csv"))
-  capture.output(sessionInfo(), file = file.path(result_dir, "session_info.txt"))
-  list(territories = filter(sf::st_drop_geometry(territories), province == "South Kivu"),
-       acled = filter(acled, decision == "included"), ucdp = filter(ucdp, decision == "included"),
+            file.path(intermediate_dir, "acled_snapshot_coverage.csv"))
+  write_csv(count(acled, decision, name = "events"), file.path(intermediate_dir, "event_flow.csv"))
+  capture.output(sessionInfo(), file = file.path(intermediate_dir, "session_info.txt"))
+  list(territories = sf::st_drop_geometry(territories),
+       acled = filter(acled, decision == "included"),
+       acled_provincial_only = filter(acled, decision == "included_provincial_only"),
        acled_last_month = last_complete_month)
 }
