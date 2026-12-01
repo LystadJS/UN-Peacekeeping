@@ -14,3 +14,15 @@
 
 /.quarto/
 **/*.quarto_ipynb
+
+/data/clean/
+/data/intermediate/
+/data/raw/*
+!/data/raw/documentary/
+/figures/
+/manuscript/*.html
+/__pycache__/
+**/__pycache__/
+*.pyc
+/*.zip
+/*.pptx

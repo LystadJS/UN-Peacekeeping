@@ -1,0 +1,223 @@
+---
+title: "Protection arrangements and recorded violence after MONUSCO’s withdrawal from South Kivu"
+subtitle: "Multilevel Models: Nested & Longitudinal Data"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    theme: default
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+library(dplyr)
+library(readr)
+library(tidyr)
+clean_dir <- Sys.getenv("SOUTH_KIVU_CLEAN", "../data/clean")
+result <- function(name) read_csv(file.path(clean_dir, paste0(name, ".csv")), show_col_types = FALSE)
+comparison <- result("south_kivu_acled_period_comparison")
+milestones <- result("handover_register")
+cases <- result("south_kivu_case_windows")
+case_names <- c(kamanyola = "Kamanyola (Walungu)", bunyakiri = "Bunyakiri (Kalehe)",
+                kavumu = "Kavumu Airport (Kabare)", sange = "Sange (Uvira)")
+case_ids <- names(case_names)
+fmt <- function(value) formatC(value, format = "f", digits = 1)
+period_value <- function(target_year, window, outcome) {
+  filter(comparison, comparison_year == target_year, period == window)[[outcome]]
+}
+outcomes <- c("incidents", "event_fatalities")
+```
+
+## Abstract
+
+This study asks how recorded civilian-targeted violence changed across South Kivu during and after MONUSCO’s 2024 withdrawal, and whether those conclusions survive a break in reporting. We fit negative-binomial models to 58 months nested in nine areas and compare area random-intercept and phase-slope specifications. Removing incidents sourced solely to the Kivu Security Tracker reduces the July–December 2024 decline from 16.8 to 6.8 recorded incidents per month. Fizi and Uvira account for about 90% of that smaller decline. The January–October 2025 provincial comparison reverses under the same source restriction, while Kabare and Bukavu show increases under both rules across the full follow-up. Documentary evidence establishes transfers of several protection functions. Changes in detection and the effect of withdrawal on underlying violence remain unresolved.
+## One provincial transition
+
+The UN Security Council authorized a phased withdrawal in December 2023. Operations ceased on **April 30, 2024**, while personnel remained temporarily to secure UN staff and assets. MONUSCO held its Bukavu office closing ceremony on June 25 and officially completed the provincial withdrawal on **June 30**. Site departures, equipment movements, and facility transfers followed their own schedules. The provincial roadmap was signed on June 22, and implementation began on July 1 alongside a UN support plan. A residual civilian team helped support the transition. [Security Council resolution 2717](https://monusco.unmissions.org/sites/default/files/res_2717_2023_n2341267_en_0.pdf) · [April cessation announcement](https://monusco.unmissions.org/en/press-releases/cp-cessation-des-operations-de-la-monusco-dans-la-province-du-sud-kivu) · [September Secretary-General report, paragraphs 61–66](https://digitallibrary.un.org/record/4062332/files/S_2024_689-EN.pdf)
+
+```{r}
+milestones |>
+  filter(case_id %in% c(case_ids, "province_cessation", "roadmap_signed", "bukavu_office",
+                       "province_completion", "support_plan")) |>
+  arrange(date) |>
+  transmute(Date = format(date, "%d %b %Y"),
+            Place = site,
+            Event = recode(milestone, facility_transferred = "Facility transfer",
+                           operations_ceased = "MONUSCO operations ceased",
+                           provincial_roadmap_signed = "Provincial roadmap signed",
+                           closing_ceremony = "Office closing ceremony",
+                           withdrawal_completed = "Provincial withdrawal completed",
+                           un_support_plan_launched = "UN support plan launched"),
+            Recipient = coalesce(recipient, "")) |>
+  knitr::kable(caption = "Selected milestones in the South Kivu transition.")
+```
+
+## Reporting sensitivity
+
+ACLED’s Kivu Security Tracker coverage ends in November 2023, one month before the Security Council mandate to withdraw and seven months before withdrawal was complete. A zero on the complete monthly grid means no eligible incident was recorded. It can also arise when an incident occurred and went unrecorded. We apply both source rules to every period. Removing records that cite the Tracker as their sole source tests sensitivity to an observed change in coverage. It provides no estimate of how many incidents went unreported. [ACLED coverage update](https://acleddata.com/update-log/data-update-integration-data-kivu-security-tracker-acleds-democratic-republic-congo)
+
+Scott et al. (2018) show how grouped-data conclusions can depend on assumptions about what goes unobserved. Their analysis concerns omitted confounders. Here, the unknown quantity is the change in the probability that an incident enters the outcome data. We therefore ask how big a reporting change would have to be to erase each provincial comparison. [Scott et al. (2018)](https://doi.org/10.1353/obs.2018.0016)
+
+```{r}
+comparison |>
+  select(comparison_year, period, incidents, incidents_excluding_tracker_only) |>
+  pivot_longer(c(incidents, incidents_excluding_tracker_only), names_to = "source", values_to = "mean") |>
+  pivot_wider(names_from = period, values_from = mean) |>
+  arrange(comparison_year, source) |>
+  transmute(Window = if_else(comparison_year == 2024, "Jul–Dec 2024", "Jan–Oct 2025"),
+            Records = if_else(source == "incidents", "All eligible", "Exclude Tracker-only"),
+            Reference = season_matched_reference,
+            Observed = post,
+            `Post/reference detection needed for no change` =
+              sprintf("%.0f%%", 100 * post / season_matched_reference)) |>
+  knitr::kable(digits = 2, caption = "Recorded incidents per month and the break-even relative detection probability. The reference uses the same months in 2021–2023.")
+```
+
+Under the Tracker-excluded rule, the late-2024 decline would disappear if the post-withdrawal detection probability fell to **48% of its reference value**. The 2025 increase would disappear if detection rose to **167% of its reference value**. These are break-even assumptions under a simple model with one detection probability per window. The model leaves the actual probabilities unknown. [Reporting sensitivity assumptions](appendix.html#reporting-break-even-assumptions)
+
+```{r}
+#| results: asis
+if (identical(Sys.getenv("SOUTH_KIVU_GED_AUDIT"), "true")) {
+  ged <- result("south_kivu_acled_ucdp_seasonal_changes") |>
+    filter(territory_name == "South Kivu", !february_omitted,
+           series %in% c("ucdp_events", "ucdp_civilian_deaths")) |>
+    transmute(Window = if_else(lubridate::year(first_month) == 2024L, "Jul–Dec 2024", "Jan–Oct 2025"),
+              Outcome = if_else(series == "ucdp_events", "UCDP one-sided violence events",
+                                "UCDP civilian deaths in those events"),
+              Reference = per_month_reference, Observed = per_month_post)
+  cat("UCDP provides a cross-source check using documented lethal one-sided violence. Its coding scope differs from ACLED’s, and the two can draw on common reports. [UCDP GED 26.1](https://ucdp.uu.se/downloads/)\n\n")
+  print(knitr::kable(ged, digits = 2, caption = "UCDP outcomes per month in South Kivu using matched calendar windows."))
+  cat("\n\n")
+}
+```
+
+## Local changes in recorded violence
+
+The panel contains 522 observations, with 58 months nested in each of nine South Kivu areas. Monthly counts vary within areas, and area intercepts capture persistent differences between areas. The negative-binomial likelihood allows variance beyond the Poisson mean. We fit an unconditional means model, a seasonal random-intercept model, and a model with independent area slopes for late 2024 and 2025 by maximum likelihood. The [technical appendix](appendix.html#multilevel-model-and-sensitivity-checks) reports the estimated variance components, count-scale ICC, partially pooled area effects, and residual diagnostics under both source rules.
+
+The unconditional count-scale ICC was 0.41 with all records and 0.44 after the Tracker restriction. Adding area-specific phase slopes improved AIC by about 39 and 37 points, respectively, relative to the seasonal random-intercept fits. The slopes reduced within-area residual persistence, but lag-one correlations of 0.14 and 0.11 still exceeded the replication ranges. The model captures some of the clustering. Residual dependence limits the interpretation of model intervals. Kabare and Bukavu had the two largest positive 2025 area deviations under both source rules.
+The area contrasts below use the regularized negative-binomial model, which partially pools area intercepts and phase slopes using fixed prior scales. It accounts for calendar-month differences and compares each fitted period with the same calendar months in 2021–2023. The two approaches answer complementary questions about estimated variance and the sensitivity of local trajectories to shrinkage. There is no consistent population-at-risk denominator, so the outcomes are counts per month.
+
+After excluding Tracker-only records, Fizi and Uvira accounted for about 90% of the province's net recorded decline of 6.8 incidents per month in July-December 2024. Fizi recorded 3.3 fewer incidents per month and Uvira 2.8 fewer. Both were already below their matched baselines in January-June. Field reports describe deteriorating security near Baraka and gaps in patrols around Sange. These reports identify local protection problems within territories where the overall recorded incident count fell. [Conflict Sensitivity Hub field interviews](https://cs-hub.org/app/uploads/2026/08/20260824_EN-Retreat-of-MONUSCO_vFinal.pdf) · [Ruzizi field brief](https://cs-hub.org/app/uploads/2025/03/Note-de-synthese-sur-les-dynamiques-de-conflits-dans-la-plaine-de-la-Ruzizi.pdf)
+
+In January-October 2025, Kabare and Bukavu each recorded more incidents than in their matched baselines under both source rules. The province as a whole recorded 8.5 more incidents per month after excluding Tracker-only records and 5.0 fewer with all eligible records. A refit gave February its own phase during the offensive that reached Kavumu Airport and Bukavu. From March through October, the fitted increases remained 4.41 incidents per month in Kabare and 4.04 in Bukavu in the Tracker-excluded series. [UN fact-finding report, paragraph 14](https://digitallibrary.un.org/record/4096918/files/A_HRC_60_80-EN.pdf)
+
+The two areas exceeded their matched reference in seven of the eight March-October months. Omitting each month in turn left both fitted increases positive. Omitting each area's three highest-count months reduced the Tracker-excluded changes to 1.91 incidents per month in Kabare and 1.24 in Bukavu. With all records, both intervals then included zero. In a separate check, counting five linked March records in Bukavu as one episode reduced its Tracker-excluded increase from 4.04 to 3.57. These checks describe the timing, concentration and reporting sensitivity of the recorded increases. The effect of the handovers remains unresolved.
+
+```{r}
+#| fig-width: 11.6
+#| fig-height: 7.7
+#| fig-cap: "Observed and fitted changes in monthly civilian-targeted incidents for the nine South Kivu areas, relative to matched months in 2021-2023. Bars show approximate 90% model intervals."
+#| fig-alt: "Fitted and recorded changes in monthly incidents across nine South Kivu areas, with and without Tracker-only records."
+knitr::include_graphics(Sys.getenv("SOUTH_KIVU_MULTILEVEL_FIGURE", "../figures/south_kivu_multilevel_changes.png"))
+```
+
+## Four facility cases
+
+**Kamanyola.** The national police received the base on February 28. Radio Okapi documented a separate April 11 equipment transfer and reported local police foot patrols. AFP field reporting later in April described shortages and early attrition among the deployed officers. The available reports leave patrol reach and frequency uncertain. [February transfer](https://www.radiookapi.net/2024/02/29/actualite/securite/desengagement-de-la-monusco-bintou-keita-remet-la-base-de-kamanyola-la) · [April police reporting](https://www.radiookapi.net/2024/04/13/actualite/securite/desengagement-de-la-monusco-la-pnc-kamanyola-recoit-une-dotation-de) · [AFP field visit](https://www.voaafrique.com/a/apr%C3%A8s-le-d%C3%A9part-des-casques-bleus-du-sud-kivu-des-policiers-congolais-livr%C3%A9s-%C3%A0-eux-m%C3%AAmes/7593194.html)
+
+**Bunyakiri.** The armed forces received the base on April 19. A May interview in nearby Bulambika described the absence of a functioning local security committee and continuing meetings with community radio. A January 2025 report documents formation of a mixed national patrol force in response to renewed insecurity and displacement. The record leaves coverage between these milestones unresolved. [Secretary-General report, paragraph 60](https://digitallibrary.un.org/record/4053372/files/S_2024_482-EN.pdf) · [Community field report, pages 15–17](https://www.labenevolencija.org/wp-content/uploads/2024/06/Retrait-Monusco-Final-SudKivu-21juin2024-copy-1.pdf) · [January 2025 reporting](https://www.radiookapi.net/2025/01/18/actualite/securite/une-force-speciale-pour-securiser-la-population-et-les-deplaces-de)
+
+**Kavumu Airport.** The armed forces received the airport base on April 25. The June 25 Bukavu office closure ceremony was a separate event. A December visit corroborates follow-up on custody of former sites and equipment. Retrospective interviews also describe some successor patrols near the airport. Their reach and regularity remain unresolved. [April transfer](https://digitallibrary.un.org/record/4053372/files/S_2024_482-EN.pdf) · [June ceremony](https://monusco.unmissions.org/fr/node/11723) · [December visit](https://www.radiookapi.net/2024/12/05/actualite/societe/bukavu-larmee-assure-bien-garder-les-sites-et-charroi-automobile-legues) · [Conflict Sensitivity Hub retrospective, pages 16–17](https://cs-hub.org/app/uploads/2026/08/20260824_EN-Retreat-of-MONUSCO_vFinal.pdf)
+
+**Sange.** The May 25 ceremony documented transfer of property, and contemporaneous reporting describes temporary police and military occupancy. Later field interviews describe gaps in state patrol coverage near Sange. A March 2025 field brief reported community patrols. These reports leave the extent of civilian protection uncertain. [May handover](https://www.radiookapi.net/2024/05/28/actualite/securite/desengagement-de-la-monusco-les-casques-bleus-pakistanais-quittent-la) · [Conflict Sensitivity Hub retrospective, pages 16–17](https://cs-hub.org/app/uploads/2026/08/20260824_EN-Retreat-of-MONUSCO_vFinal.pdf) · [Ruzizi field brief, page 5](https://cs-hub.org/app/uploads/2025/03/Note-de-synthese-sur-les-dynamiques-de-conflits-dans-la-plaine-de-la-Ruzizi.pdf)
+
+## Recorded violence
+
+The analysis counts geocoded incidents within fixed OCHA territories. ACLED captures incidents coded as civilian targeting, including incidents without recorded fatalities. Its fatalities field counts all reported deaths associated with each included incident. The [technical appendix](appendix.html) documents eligibility, incomplete months, and changes in source coverage. [ACLED codebook](https://acleddata.com/methodology/acled-codebook) · [OCHA boundaries](https://data.humdata.org/dataset/cod-ab-cod)
+
+```{r}
+#| fig-width: 9
+#| fig-height: 5
+#| fig-cap: "South Kivu, January 2021–December 2025. Shading marks the 2024 transition through June. The dotted and dashed lines mark the first full months after operations ceased and the withdrawal was completed. Both series end in October 2025."
+knitr::include_graphics(Sys.getenv("SOUTH_KIVU_FIGURE", "../figures/south_kivu_monthly_outcomes.png"))
+```
+
+### Province-wide comparisons
+
+July–December 2024 follows completion of the withdrawal. January–October 2025 is the part of 2025 covered by complete ACLED months. Every reference row uses the same calendar months in 2021–2023. The monthly ACLED incident series was already declining before 2024, and the seasonal comparison retains that earlier trend.
+
+```{r}
+comparison |>
+  arrange(comparison_year, desc(period)) |>
+  transmute(Window = if_else(comparison_year == 2024, "Jul–Dec", "Jan–Oct"),
+            Period = if_else(period == "post", as.character(comparison_year), "2021–2023"),
+            Months = months,
+            `ACLED events` = incidents, `ACLED event deaths` = event_fatalities) |>
+  knitr::kable(digits = 1, caption = "Mean recorded outcomes per month over aligned calendar windows.")
+```
+
+In January–October 2025, ACLED recorded fewer incidents per month than in the reference years while reported fatalities in those incidents rose. The early 2025 escalation and displacement changed the conflict setting across the Kivus. [Secretary-General report on early 2025](https://documents.un.org/api/symbol/access?l=en&s=S%2F2025%2F202&t=pdf)
+
+South Kivu’s July–December 2024 incident count fell below its own pre-withdrawal forecasts, including when Tracker-only records were excluded. Recorded incidents were already below the forecasts during the January–April wind-down. Similar forecast misses before withdrawal, the reporting break, and changes in the conflict limit what can be attributed to the handover. Forecasts for reported event fatalities do not agree on the direction of the gap. [Handover effect audit](appendix.html#can-the-2024-handover-effect-be-estimated)
+
+### Facility cases
+
+Each case uses six full months before and six full months after the dated transfer, omitting the transfer month. The counts describe the whole territory containing the site. They include events beyond the areas that a base may have served.
+
+```{r}
+cases |>
+  select(case_id, period, all_of(outcomes)) |>
+  pivot_wider(names_from = period, values_from = all_of(outcomes)) |>
+  arrange(match(case_id, case_ids)) |>
+  transmute(Case = unname(case_names[case_id]),
+            `ACLED events` = paste(incidents_before, incidents_after, sep = " → "),
+            `ACLED event deaths` = paste(event_fatalities_before, event_fatalities_after, sep = " → ")) |>
+  knitr::kable(caption = "Territory totals before and after each dated transfer.")
+```
+
+Bunyakiri’s territory recorded more civilian-targeted incidents after the transfer. Other cases show smaller or mixed changes. Each comparison reflects its own window within the same province-wide transition.
+
+```{r}
+#| fig-width: 13
+#| fig-height: 7
+#| fig-cap: "ACLED territory-wide incidents and event fatalities alongside map-coded MONUSCO deployments at named facilities. Estimated personnel use the right axis. Blue dots show reviewed maps and gray vertical lines mark handovers."
+knitr::include_graphics(Sys.getenv("SOUTH_KIVU_LOCALITY_FIGURE", "../figures/south_kivu_locality_deployment_overlay.png"))
+```
+
+## Regional context
+
+North Kivu and Ituri provide descriptive comparisons on the same calendar grid with the same ACLED outcome and precision filters. North Kivu's provincial totals include eligible Beni-labeled events inside OCHA's Oicha polygon. MONUSCO continued operating in both provinces during the South Kivu withdrawal, and the UN later reported that their disengagement planning was on hold. Counts reflect differences in province size, exposure, conflict and reporting. The vertical reference date marks the South Kivu transition in all three panels. [MONUSCO withdrawal notice](https://monusco.unmissions.org/en/node/11693) · [September 2025 Secretary-General report, paragraph 52](https://monusco.unmissions.org/sites/default/files/unsg_report-s_2025_590-_n2524000.pdf)
+
+```{r}
+#| fig-width: 12
+#| fig-height: 6.5
+#| fig-cap: "ACLED monthly outcomes on matching scales for South Kivu, North Kivu and Ituri. The dashed line marks July 2024, the first full month after South Kivu’s withdrawal. The dotted line marks December 2023, when the loss of routine Kivu Security Tracker coverage began."
+knitr::include_graphics(Sys.getenv("ACLED_COMPARISON_FIGURE", "../figures/province_monthly_comparison.png"))
+```
+
+```{r}
+result("province_acled_period_comparison") |>
+  select(province, comparison_year, period, incidents) |>
+  pivot_wider(names_from = period, values_from = incidents) |>
+  arrange(comparison_year, match(province, c("South Kivu", "North Kivu", "Ituri"))) |>
+  transmute(Window = if_else(comparison_year == 2024, "Jul–Dec 2024", "Jan–Oct 2025"),
+            Province = province,
+            `2021–2023 reference` = season_matched_reference,
+            `Comparison year` = post,
+            Change = post - season_matched_reference) |>
+  knitr::kable(digits = 1, caption = "Mean recorded incidents per month by province and seasonal window.")
+```
+
+Recorded incidents declined in all three provinces in July-December 2024 against the full seasonal reference. After excluding Tracker-only records in both periods, South Kivu declined from 13.1 to 6.3 incidents per month, North Kivu declined from 33.1 to 31.7, and Ituri rose from 17.8 to 18.8. The [technical appendix](appendix.html#reporting-source-sensitivity) gives the breakdown by province.
+
+The corrected North Kivu benchmark uses the relationship between the two provinces' incident totals in 2021-2022 to put North Kivu's monthly counts on South Kivu's scale. In the series excluding Tracker-only incidents, South Kivu averaged 7.1 fewer incidents per month than the benchmark in January-June 2024 and 5.4 fewer in July-December. The gap was already larger during the wind-down and narrowed after formal withdrawal. The direction held with all eligible incidents and when the calibration extended through November 2023. [North Kivu benchmark checks](appendix.html#corrected-north-kivu-benchmark)
+
+## Protection continuity and reporting
+
+Government records document the arrival of national police in June. A UN field visit in May had already recorded the handover of the mission’s early-warning system and the establishment of alert intake within Civil Protection, alongside staffing and resource constraints. A later joint assessment reports some continued alert transmission, reduced capacity to verify violations in remote areas, and disruption amid the February 2025 escalation. [June cabinet minutes, section II.1](https://www.presidence.cd/uploads/files/COMPTE%20RENDU%20DE%20LA%20TROISIEME%20REUNION%20DU%20CONSEIL%20DES%20MINISTRES%20DU%2028%20JUIN%202024%203.pdf) · [UN field visit, page 21](https://drcongo.un.org/sites/default/files/2024-07/GCP%20Sud%20Kivu_Rapport_FV%2016072024.pdf) · [Joint assessment, paragraphs 3–9](https://digitallibrary.un.org/record/4084546/files/S_2025_274-EN.pdf)
+
+Other civilian functions continued through separate arrangements. A UN oversight evaluation documents the transfer of a child-protection monitoring role to UNICEF and constraints on the work. In late 2025, programme implementers reported unarmed protective presence in parts of Kalehe and early-warning training in Uvira. These accounts establish specific activities with different mandates and geographic coverage. Comparable patrol reach, response times, and sustained coverage across the four cases remain unresolved. [UN oversight evaluation, paragraphs 35–44](https://oios.un.org/fr/node/1861) · [Programme progress report, pages 26–29 and 75](https://mptf.undp.org/sites/default/files/documents/2025-12/nnpbf_november_2025_project_progress_report_pecina.pdf)
+
+MONUSCO’s June report cut off its South Kivu security-incident count at April 30, citing the withdrawal. Other reporting continued with uneven coverage. In April 2025, UNHCR’s protection monitoring dashboard attributed missing South Kivu data to a late start of monitoring, while the UN Joint Human Rights Office separately documented violations and abuses in the province that month. The products record different activities and categories. The products leave ACLED detection rates unresolved. [Secretary-General report, paragraph 19](https://digitallibrary.un.org/record/4053372/files/S_2024_482-EN.pdf) · [UNHCR April dashboard](https://data.unhcr.org/en/documents/details/116318) · [Human Rights Office April note](https://monusco.unmissions.org/sites/default/files/2025-10/cp._bcnudh-note_mensuelle_avril_2025.pdf)
+
+Specific protection functions continued after withdrawal, while their reach remained uncertain. [Technical appendix](appendix.html)
+
+## Did peacekeeping reduce violence, and did any reduction persist?
+
+This requires two comparisons. First, estimate how violence changed with a documented deployment or increase in protection activity against a credible comparison of what would have happened without that change. Second, estimate how South Kivu changed after June 2024 relative to continued protection. Comparing the post-handover level with a credible pre-deployment reference would then show how much of any earlier reduction persisted.
+
+The frozen ACLED handover export starts in 2015. UN records document earlier peacekeeping activity at all four South Kivu facilities or their local areas. A separate historical ACLED export permits a coverage audit. Sparse local reporting and changes in source composition limit the early records to descriptive comparisons. The observed 2021–2023 reference therefore represents years with peacekeeping activity. Converting Bunyakiri and Kamanyola to permanent bases offers a comparison of later changes in protection. The conversion records give years and leave the change in staffing, patrols and coverage unresolved. ACLED territory counts rise in both cases in the full data, while Bunyakiri's comparison reverses when incidents sourced solely to the Kivu Security Tracker are excluded. The upgrade and handover comparisons leave the magnitude and persistence of any effect unresolved. [Permanent-base audit](appendix.html#permanent-base-upgrades-in-bunyakiri-and-kamanyola)

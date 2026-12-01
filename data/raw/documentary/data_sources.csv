@@ -1,5 +1,4 @@
 source_id,file_name,version,expected_sha256,source_url
 acled,acled.csv,2026-11-29 DRC export,c0713d9484a8475c0abc669665c0c8239c8df2b05ce635e9a5da5ab572e48114,https://acleddata.com/conflict-data/data-export-tool
 acled_receipt,acled_receipt.csv,2026-11-29 local receipt,,
-ucdp,ged261-csv.zip,GED 26.1,8c941d84954e555ee2e54f40fa04d9203bf1e2f962203d0a9930966c4947c667,https://ucdp.uu.se/downloads/
 ocha,ocha_adm2.geojson,OCHA COD ADM2 v01 2019-09-11,a7069ec8f9a84957badb30c2b89a57a874dc5acd39d44e281b197e0a2256003c,https://data.humdata.org/dataset/cod-ab-cod
